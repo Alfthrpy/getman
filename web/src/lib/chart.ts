@@ -113,3 +113,28 @@ export function nearest(positions: number[], x: number): number {
   });
   return found;
 }
+
+/**
+ * `values` cut or stretched to `length` places. A place that is new repeats
+ * the last value there was, so a point that has just arrived starts out on
+ * the end of the line and grows from it.
+ */
+export function alignTo<T>(values: T[], length: number): T[] {
+  if (values.length >= length) return values.slice(0, length);
+  const last = values.at(-1);
+  return [...values, ...Array.from({ length: length - values.length }, () => last as T)];
+}
+
+/** Each value `t` of the way, from 0 to 1, from one list to the other. A gap on either side stays as `to` has it. */
+export function blend(
+  from: (number | null)[],
+  to: (number | null)[],
+  t: number,
+): (number | null)[] {
+  return to.map((value, i) => {
+    const before = from[i];
+    return value === null || before === null || before === undefined
+      ? value
+      : before + (value - before) * t;
+  });
+}

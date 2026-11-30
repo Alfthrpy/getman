@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { linePath, nearest, niceMax, smoothed, ticks } from "./chart";
+import { alignTo, blend, linePath, nearest, niceMax, smoothed, ticks } from "./chart";
 
 const same = (v: number) => v;
 
@@ -41,5 +41,25 @@ describe("chart", () => {
     expect(nearest([0, 10, 20], 14)).toBe(1);
     expect(nearest([0, 10, 20], 99)).toBe(2);
     expect(nearest([], 1)).toBe(-1);
+  });
+});
+
+describe("alignTo", () => {
+  it("lets a new place start where the line ended", () => {
+    expect(alignTo([1, 2], 4)).toEqual([1, 2, 2, 2]);
+    expect(alignTo([1, 2, 3], 2)).toEqual([1, 2]);
+    expect(alignTo<number>([], 0)).toEqual([]);
+  });
+});
+
+describe("blend", () => {
+  it("moves each value part of the way", () => {
+    expect(blend([0, 10], [10, 20], 0.5)).toEqual([5, 15]);
+    expect(blend([0, 10], [10, 20], 0)).toEqual([0, 10]);
+    expect(blend([0, 10], [10, 20], 1)).toEqual([10, 20]);
+  });
+
+  it("leaves gaps as they are", () => {
+    expect(blend([null, 4], [6, null], 0.5)).toEqual([6, null]);
   });
 });

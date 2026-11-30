@@ -1,7 +1,8 @@
 <script lang="ts">
   // A line chart over the seconds of a load test. The charts of a test
   // share one cursor, so a peak in one can be read against the others.
-  import { linePath, nearest, niceMax, ticks } from "../lib/chart";
+  import { untrack } from "svelte";
+  import { alignTo, blend, linePath, nearest, niceMax, ticks } from "../lib/chart";
 
   interface Series {
     label: string;
@@ -57,22 +58,80 @@
       show the same second in their captions, without a tooltip each. */
   let active = $state(false);
 
-  const top = $derived(
+  /** The top the values call for: where the axis is going. */
+  const goal = $derived(
     max ??
       niceMax(
         Math.max(limit?.value ?? 0, ...series.flatMap((s) => s.values.map((v) => v ?? 0))) * 1.05,
       ),
   );
-  const first = $derived(seconds[0] ?? 0);
-  const last = $derived(Math.max(until ?? 0, seconds.at(-1) ?? 0));
+
+  // What is drawn trails what was measured by under a second and eases
+  // toward it, so a new point grows out of the end of the line instead of
+  // appearing, and a smoothed curve settles instead of jumping. A new
+  // reading arriving mid-way starts from where the drawing is, never from
+  // where it was meant to be, so nothing ever jumps.
+  let drawnSeconds = $state(untrack(() => seconds.slice()));
+  let drawnValues = $state(untrack(() => series.map((s) => s.values.slice())));
+  let drawnTop = $state(untrack(() => goal));
+  let frame = 0;
+  let updated = 0;
+
+  $effect(() => {
+    const toSeconds = seconds.slice();
+    const toValues = series.map((s) => s.values.slice());
+    const toTop = goal;
+    const running = live;
+    untrack(() => {
+      cancelAnimationFrame(frame);
+      const now = performance.now();
+      const gap = now - updated;
+      updated = now;
+      const still =
+        !running ||
+        drawnSeconds.length === 0 ||
+        toSeconds.length === 0 ||
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (still) {
+        drawnSeconds = toSeconds;
+        drawnValues = toValues;
+        drawnTop = toTop;
+        return;
+      }
+      // About as long as readings take to come, so there is always motion.
+      const duration = Math.min(Math.max(gap, 300), 1500);
+      const fromSeconds = alignTo(drawnSeconds, toSeconds.length);
+      const fromValues = toValues.map((values, k) =>
+        alignTo(drawnValues[k] ?? values, values.length),
+      );
+      const fromTop = drawnTop;
+      const begun = now;
+      frame = requestAnimationFrame(function step(at) {
+        const t = Math.min((at - begun) / duration, 1);
+        drawnSeconds = blend(fromSeconds, toSeconds, t) as number[];
+        drawnValues = toValues.map((values, k) => blend(fromValues[k] ?? values, values, t));
+        drawnTop = fromTop + (toTop - fromTop) * t;
+        if (t < 1) frame = requestAnimationFrame(step);
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+
+  /** The lines as drawn, which the tooltip does not use: it reads the measured values. */
+  const drawn = $derived(
+    series.map((line, k) => ({ ...line, values: drawnValues[k] ?? line.values })),
+  );
+  const first = $derived(drawnSeconds[0] ?? 0);
+  const last = $derived(Math.max(until ?? 0, drawnSeconds.at(-1) ?? 0));
   const span = $derived(Math.max(last - first, 1));
-  const x = (i: number) => LEFT + (((seconds[i] ?? 0) - first) / span) * (width - LEFT - RIGHT);
-  const y = (value: number) => TOP + (1 - value / top) * (height - TOP - BOTTOM);
+  const x = (i: number) =>
+    LEFT + (((drawnSeconds[i] ?? 0) - first) / span) * (width - LEFT - RIGHT);
+  const y = (value: number) => TOP + (1 - value / drawnTop) * (height - TOP - BOTTOM);
   const shown = $derived(cursor >= 0 && cursor < seconds.length ? cursor : -1);
   /** The tooltip sits on the side of the cursor with more room. */
   const flipped = $derived(shown >= 0 && x(shown) > width / 2);
 
-  const lead = $derived((series.find((s) => s.style === "main") ?? series[0])?.values ?? []);
+  const lead = $derived((drawn.find((s) => s.style === "main") ?? drawn[0])?.values ?? []);
   /** The newest value of the main line, where the pulse sits. */
   const newest = $derived.by(() => {
     for (let i = lead.length - 1; i >= 0; i--) if (lead[i] !== null) return i;
@@ -162,7 +221,7 @@
       onblur={leave}
       onkeydown={keys}
     >
-      {#each ticks(top, 2) as tick (tick)}
+      {#each ticks(goal, 2) as tick (tick)}
         <line x1={LEFT} x2={width - RIGHT} y1={y(tick)} y2={y(tick)} class="grid" />
         <text x={LEFT - 8} y={y(tick)} class="axis" text-anchor="end" dominant-baseline="middle"
           >{format(tick)}</text
@@ -191,7 +250,7 @@
         </defs>
         <path d={ground} style:fill="url(#{uid}-ground)" class="ground" />
       {/if}
-      {#each series as line (line.label)}
+      {#each drawn as line (line.label)}
         <path d={linePath(line.values, x, y)} class={line.style} />
       {/each}
       {#if live && newest >= 0}
@@ -200,7 +259,7 @@
       {/if}
       {#if shown >= 0}
         <line x1={x(shown)} x2={x(shown)} y1={TOP} y2={height - BOTTOM} class="cursor" />
-        {#each series as line (line.label)}
+        {#each drawn as line (line.label)}
           {@const value = line.values[shown]}
           {#if value !== null && value !== undefined}
             <circle cx={x(shown)} cy={y(value)} r="4" class="dot {line.style}" />
