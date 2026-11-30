@@ -1,0 +1,217 @@
+// What the Load test view works out: the settings typed in its form, how
+// figures read, and the same test as a command.
+
+import type { LoadArgs } from "./api";
+import type { LoadFailure, LoadPoint } from "./types";
+
+/** The form's fields, as typed. */
+export interface LoadForm {
+  environment: string;
+  vus: string;
+  duration: string;
+  rampUp: string;
+  rate: string;
+  cookies: boolean;
+  /** p95 must stay below this many milliseconds. */
+  p95: string;
+  /** The error rate must stay below this percentage. */
+  errors: string;
+  /** Further thresholds, separated by commas. */
+  more: string;
+  watchStack: boolean;
+}
+
+export function newForm(environment: string): LoadForm {
+  return {
+    environment,
+    vus: "10",
+    duration: "30",
+    rampUp: "0",
+    rate: "",
+    cookies: true,
+    p95: "",
+    errors: "1",
+    more: "",
+    watchStack: true,
+  };
+}
+
+export function thresholds(form: LoadForm): string[] {
+  return [
+    form.p95.trim() ? `p95<${form.p95.trim()}ms` : "",
+    form.errors.trim() ? `error_rate<${form.errors.trim()}%` : "",
+    ...form.more.split(",").map((t) => t.trim()),
+  ].filter(Boolean);
+}
+
+/** The test the form describes, or why it describes none. */
+export function loadArgs(
+  form: LoadForm,
+  targets: string[],
+): { args: LoadArgs } | { error: string } {
+  const number = (text: string) => (text.trim() === "" ? null : Number(text));
+  const vus = number(form.vus);
+  if (vus === null || !Number.isInteger(vus) || vus < 1 || vus > 2000) {
+    return { error: "Users must be a whole number from 1 to 2000." };
+  }
+  const duration = number(form.duration);
+  if (duration === null || !(duration > 0 && duration <= 3600)) {
+    return { error: "Duration must be more than 0 and at most 3600 seconds." };
+  }
+  const rampUp = number(form.rampUp) ?? 0;
+  if (!(rampUp >= 0 && rampUp <= duration)) {
+    return { error: "Ramp-up must be between 0 and the duration." };
+  }
+  const rate = number(form.rate);
+  if (rate !== null && !(rate > 0 && rate <= 100000)) {
+    return { error: "Rate must be above 0, or empty for no limit." };
+  }
+  return {
+    args: {
+      targets,
+      environment: form.environment || null,
+      vus,
+      duration_s: duration,
+      ramp_up_s: rampUp,
+      rate,
+      cookies: form.cookies,
+      thresholds: thresholds(form),
+    },
+  };
+}
+
+/** An argument as a shell reads it back. */
+function quoted(text: string): string {
+  return /^[\w./:=@-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
+}
+
+/** The same test from a terminal. */
+export function loadCommand(form: LoadForm, targets: string[]): string {
+  const flag = (name: string, value: string) =>
+    value.trim() ? `${name} ${quoted(value.trim())}` : "";
+  return [
+    "getman load",
+    ...targets.map(quoted),
+    flag("-e", form.environment),
+    flag("--vus", form.vus),
+    form.duration.trim() ? `--duration ${form.duration.trim()}s` : "",
+    Number(form.rampUp) > 0 ? `--ramp-up ${form.rampUp.trim()}s` : "",
+    flag("--rate", form.rate),
+    form.cookies ? "" : "--no-cookies",
+    ...thresholds(form).map((t) => `-t ${quoted(t)}`),
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+const KINDS: Record<string, string> = {
+  connect: "Could not connect",
+  timeout: "Timed out",
+  send: "Broke off",
+  status: "Error status",
+  check: "Check failed",
+  request: "Could not be built",
+  blocked: "Not allowed",
+};
+
+export function kindLabel(kind: string | null): string {
+  return (kind && KINDS[kind]) || "Failed";
+}
+
+/** A name for each sort of failure that stays as the list is reordered. */
+export function failureKeys(failures: LoadFailure[]): string[] {
+  const seen = new Map<string, number>();
+  return failures.map((f) => {
+    const key = JSON.stringify([f.request, f.kind, f.status, f.message, f.first_at]);
+    const times = seen.get(key) ?? 0;
+    seen.set(key, times + 1);
+    return `${key}#${times}`;
+  });
+}
+
+/** The form's less used settings that are set, in a few words. */
+export function optionsSummary(form: LoadForm): string {
+  return [
+    Number(form.rampUp) > 0 ? `ramp-up ${form.rampUp.trim()} s` : "",
+    form.rate.trim() ? `${form.rate.trim()}/s` : "",
+    ...thresholds(form),
+    form.cookies ? "" : "no cookies",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** What one service used, second by second and over the whole test. */
+export interface ServiceUse {
+  name: string;
+  cpus: (number | null)[];
+  memory: (number | null)[];
+  /** The share of each second its CPU limit held it back, in percent. */
+  throttled: (number | null)[] | null;
+  cpuLimit: number | null;
+  memoryLimit: number | null;
+  cpuAverage: number;
+  cpuPeak: number;
+  memoryPeak: number;
+  /** The average of `throttled`. */
+  held: number | null;
+  killed: boolean;
+}
+
+/** The watched services of a test, by name. */
+export function serviceUse(series: LoadPoint[]): ServiceUse[] {
+  const names = [...new Set(series.flatMap((p) => p.containers.map((c) => c.service)))];
+  return names.sort().map((name) => {
+    const samples = series.map((p) => p.containers.find((c) => c.service === name));
+    const seen = samples.filter((s) => s !== undefined);
+    const latest = seen.at(-1);
+    const held = seen.map((s) => s.throttled).filter((t) => t !== null);
+    const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
+    return {
+      name,
+      cpus: samples.map((s) => s?.cpus ?? null),
+      memory: samples.map((s) => s?.memory ?? null),
+      throttled: held.length ? samples.map((s) => s?.throttled ?? null) : null,
+      cpuLimit: latest?.cpu_limit ?? null,
+      memoryLimit: latest?.memory_limit ?? null,
+      cpuAverage: sum(seen.map((s) => s.cpus)) / Math.max(seen.length, 1),
+      cpuPeak: Math.max(0, ...seen.map((s) => s.cpus)),
+      memoryPeak: Math.max(0, ...seen.map((s) => s.memory)),
+      held: held.length ? sum(held) / held.length : null,
+      killed: seen.some((s) => s.oom_killed),
+    };
+  });
+}
+
+/**
+ * The services chosen after a click on one. None chosen means all of them:
+ * the first click picks that one alone, further clicks add or take away,
+ * and taking the last away shows all again.
+ */
+export function toggleService(chosen: string[], name: string, names: string[]): string[] {
+  const kept = chosen.filter((c) => names.includes(c));
+  const next = kept.includes(name) ? kept.filter((c) => c !== name) : [...kept, name];
+  return next.length === names.length ? [] : next;
+}
+
+/** The services to show: the chosen ones that are there, else all. */
+export function shownServices(services: ServiceUse[], chosen: string[]): ServiceUse[] {
+  const picked = services.filter((s) => chosen.includes(s.name));
+  return picked.length ? picked : services;
+}
+
+export function count(n: number): string {
+  return n.toLocaleString("en-US");
+}
+
+/** A latency in milliseconds for people. */
+export function latency(ms: number): string {
+  if (ms < 10) return `${ms.toFixed(1)} ms`;
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  return `${(ms / 1000).toFixed(2)} s`;
+}
+
+/** A rate a second, with a decimal only while it is small. */
+export function perSecond(value: number): string {
+  return value < 100 ? String(Math.round(value * 10) / 10) : count(Math.round(value));
+}

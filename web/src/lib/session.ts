@@ -1,6 +1,7 @@
 // Open tabs as they are remembered between visits, and the small list
 // operations on them that do not need the store.
 
+import type { LoadForm } from "./load";
 import type { Draft, Folder } from "./types";
 
 /** A tab as remembered in the browser, with its unsaved draft if any. */
@@ -28,7 +29,9 @@ export type SavedTab =
       pane: string;
     }
   | { kind: "environments"; selected: string }
-  | { kind: "runner"; target: string };
+  | { kind: "runner"; target: string }
+  | { kind: "stack" }
+  | { kind: "load"; target: string; form?: Partial<LoadForm> };
 
 export interface SavedSession {
   version: 2;

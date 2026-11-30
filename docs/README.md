@@ -23,6 +23,8 @@ These pages are also published at <https://fzn0x.github.io/getman/>.
 - [gRPC](grpc.md): unary calls and streams, from .proto files or reflection
 - [Running in CI](runner.md): `getman run`, reports, GitHub Actions, GitLab
 - [Examples and mocks](examples-and-mocks.md): saved responses, `getman mock`
+- [Load testing](load-testing.md): `getman load`, latency percentiles, thresholds
+- [Stacks](stack.md): your compose file under Podman, with CPU and memory limits
 - [AI agents](mcp.md): `getman mcp` for Claude and other MCP clients
 - [Import and export](import-export.md): Postman, cURL, code
 - [Browser UI](browser-ui.md): tabs, console, history, the trash, header presets

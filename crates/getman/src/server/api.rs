@@ -101,6 +101,8 @@ pub(super) fn routes() -> Router<Arc<AppState>> {
         .route("/oauth2/cancel", post(oauth2_cancel))
         .route("/oauth2/status", post(oauth2_status))
         .route("/oauth2/clear", post(oauth2_clear))
+        .merge(super::stack::routes())
+        .merge(super::load::routes())
 }
 
 /// An error answered as `{"error": "..."}` with a fitting status.

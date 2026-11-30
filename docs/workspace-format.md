@@ -1068,6 +1068,9 @@ workspace depends on it: deleting it loses only what is listed here.
 | `.getman/history.json` | The UI | The last 200 requests sent from it: when, the environment, the method, URL, status, time and size, and the request as it was in the editor |
 | `.getman/history/<id>.json` | The UI | The response of each, with its body cut to 1 MiB |
 | `.getman/runs/<id>.json` | The Runner, and `getman run --save` | The newest 20 runs: results, timings and checks, without bodies, headers or variable values |
+| `.getman/loads/<id>.json` | The Load test view, and `getman load --save` | The newest 20 load tests: figures for each second and each sort of failure, without bodies |
+| `.getman/stack.yaml` | The Stack view, `getman stack limit`, or you | The stack's compose files, limits and ready address; see [Stacks](stack.md#the-settings-file) |
+| `.getman/stack.limits.yaml` | Starting the stack | The compose override made from those limits |
 | `.getman/cookies.json` | The UI | The cookie jar; see [Cookies](http.md#cookies) |
 | `.getman/oauth2-tokens.json` | Signing in with a browser | OAuth 2.0 tokens, which `getman run` and `getman send` use too |
 | `.getman/trash/<id>/` | Deleting in the UI or the terminal UI | `entry.json`, which says where the item was, its name and when it went, beside the deleted file or folder, and a request's `.examples` directory |

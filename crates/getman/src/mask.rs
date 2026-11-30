@@ -27,6 +27,7 @@ use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_S
 use getman_core::data::Row;
 use getman_core::execute::Execution;
 use getman_core::http::{Header, Outgoing, OutgoingBody, Payload};
+use getman_core::load::{FailureGroup, LoadEvent, LoadReport};
 use getman_core::runner::RunEvent;
 use getman_core::script::VarChange;
 use getman_core::vars::VarStack;
@@ -37,6 +38,9 @@ use serde_json::Value;
 
 /// What replaces a secret value in results.
 pub(crate) const MASK: &str = "[secret]";
+
+/// The characters of a failed response's body shown in a load test.
+const BODY_EXCERPT: usize = 2000;
 
 /// `GETMAN_*` variables that set an option of Getman or its install
 /// scripts rather than hold a value for requests.
@@ -328,6 +332,39 @@ impl Secrets {
             })
             .collect();
         self.learn(values.iter().map(|(name, value)| (*name, value.as_str())));
+    }
+
+    /// The names of the secret variables.
+    pub(crate) fn names(&self) -> &[String] {
+        &self.names
+    }
+
+    /// Masks what an event of a load test reports.
+    pub(crate) fn mask_load_event(&self, event: &mut LoadEvent) {
+        match event {
+            LoadEvent::Tick { failures, .. } => self.mask_failures(failures),
+            LoadEvent::Finish { report } => self.mask_load_report(report),
+            LoadEvent::Start { .. } => {}
+        }
+    }
+
+    /// Masks the failures of a load test. Masking one twice changes
+    /// nothing.
+    pub(crate) fn mask_load_report(&self, report: &mut LoadReport) {
+        self.mask_failures(&mut report.failures);
+    }
+
+    fn mask_failures(&self, failures: &mut [FailureGroup]) {
+        for failure in failures {
+            failure.message = self.masker.mask(&failure.message);
+            failure.url = self.masker.mask(&failure.url);
+            if let Some(body) = &mut failure.body {
+                // Cut after masking: a secret cut in half would not be
+                // recognized.
+                let masked = self.masker.mask(body);
+                *body = masked.chars().take(BODY_EXCERPT).collect();
+            }
+        }
     }
 
     pub(crate) fn masker(&self) -> &Masker {

@@ -42,6 +42,8 @@ fn app() -> Router {
         .route("/count/{n}", get(count))
         .route("/loop/{which}", get(circle))
         .route("/cookies/set", get(set_cookies))
+        .route("/cookies/is", get(cookie_is))
+        .route("/broken", any(broken))
         .route("/bytes", get(bytes))
         .route("/bytes/{count}", get(many_bytes))
         .route("/zstd", get(zstd_body))
@@ -484,6 +486,28 @@ async fn set_cookies(Query(cookies): Query<BTreeMap<String, String>>) -> Respons
         response = response.header(header::SET_COOKIE, format!("{name}={value}; Path=/"));
     }
     response.body(axum::body::Body::from("set")).unwrap()
+}
+
+/// 200 if the `Cookie` header is exactly `who=<value>`, else 409.
+async fn cookie_is(
+    Query(query): Query<BTreeMap<String, String>>,
+    headers: HeaderMap,
+) -> StatusCode {
+    let sent = headers.get(header::COOKIE).and_then(|v| v.to_str().ok());
+    let wanted = query.get("value").map(|v| format!("who={v}"));
+    if sent.is_some() && sent == wanted.as_deref() {
+        StatusCode::OK
+    } else {
+        StatusCode::CONFLICT
+    }
+}
+
+/// An error with a body that says why.
+async fn broken(body: String) -> (StatusCode, String) {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        format!("database is down; you sent {body}"),
+    )
 }
 
 async fn bytes() -> Vec<u8> {

@@ -13,12 +13,14 @@
 mod cli;
 mod commands;
 mod examples;
+mod loads;
 mod mask;
 mod mcp;
 mod mock;
 mod report;
 mod runs;
 pub mod server;
+mod stack_trust;
 mod style;
 mod tui;
 pub mod workspaces;

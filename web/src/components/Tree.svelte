@@ -11,6 +11,7 @@
     newRequestIn,
     openDialog,
     openFolder,
+    openLoad,
     openRequest,
     openRunner,
     renameItem,
@@ -72,6 +73,7 @@
       return [
         { label: "Open", icon: "file", action: () => void openRequest(node.path) },
         { label: "Run", icon: "play", action: () => openRunner(node.path) },
+        { label: "Load test", icon: "clock", action: () => openLoad(node.path) },
         "separator",
         {
           label: "Rename…",
@@ -115,6 +117,7 @@
       },
       "separator",
       { label: "Run folder", icon: "play", action: () => openRunner(node.path) },
+      { label: "Load test folder", icon: "clock", action: () => openLoad(node.path) },
       { label: "Folder settings", icon: "gear", action: () => void openFolder(node.path) },
       {
         label: "Export…",

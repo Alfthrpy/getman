@@ -7,6 +7,7 @@ import { clone, fingerprint, newDraft, toDraft, toRequest } from "./draft";
 import { examples } from "./examples.svelte";
 import { parseTheme, type Theme } from "./theme";
 import { planFor, refreshPlan, runTargets, type PlanItem } from "./plan";
+import { newForm, type LoadForm } from "./load";
 import {
   closeTargets,
   findMoved,
@@ -33,6 +34,12 @@ import type {
   Request,
   ResolvedVar,
   RunAbout,
+  LoadFailure,
+  LoadPoint,
+  LoadReport,
+  LoadRequestStats,
+  LoadShape,
+  LoadTotals,
   RunEvent,
   RunItem,
   RunSummary,
@@ -363,7 +370,44 @@ export interface RunnerTab {
   reopened: RunAbout | null;
 }
 
-export type Tab = RequestTab | FolderTab | EnvironmentsTab | RunnerTab;
+export interface StackTab {
+  kind: "stack";
+  id: "stack";
+}
+
+export interface LoadTab {
+  kind: "load";
+  id: string;
+  target: string;
+  form: LoadForm;
+  /** The requests to send, ticked or not, in the order they go. */
+  plan: PlanItem[];
+  starting: boolean;
+  running: boolean;
+  /** Names the running test, so it can be stopped. */
+  loadId: string;
+  shape: LoadShape | null;
+  series: LoadPoint[];
+  total: LoadTotals | null;
+  perRequest: LoadRequestStats[];
+  failures: LoadFailure[];
+  report: LoadReport | null;
+  /** The part of the results shown. */
+  view: "overview" | "errors" | "requests" | "services" | "past";
+  /** The services shown, by name; none chosen shows all. */
+  services: string[];
+  /** Whether the charts show averages of neighboring seconds. */
+  smooth: boolean;
+  optionsOpen: boolean;
+  warnings: string[];
+  error: string;
+  /** Id of the kept test whose results are shown. */
+  shown: string;
+  /** What a reopened past test covered; `null` for this tab's own. */
+  reopened: RunAbout | null;
+}
+
+export type Tab = RequestTab | FolderTab | EnvironmentsTab | RunnerTab | StackTab | LoadTab;
 
 export const tabs = $state({ list: [] as Tab[], active: "" });
 
@@ -389,6 +433,10 @@ export function tabTitle(tab: Tab): string {
       return "Environments";
     case "runner":
       return `Run ${tab.target === "" ? ws.name : (findNode(tab.target)?.name ?? tab.target)}`;
+    case "stack":
+      return "Stack";
+    case "load":
+      return `Load test ${tab.target === "" ? ws.name : (findNode(tab.target)?.name ?? tab.target)}`;
   }
 }
 
@@ -540,6 +588,10 @@ function saveTab(tab: Tab): SavedTab {
       return { kind: "environments", selected: tab.selected };
     case "runner":
       return { kind: "runner", target: tab.target };
+    case "stack":
+      return { kind: "stack" };
+    case "load":
+      return { kind: "load", target: tab.target, form: $state.snapshot(tab.form) };
   }
 }
 
@@ -593,7 +645,11 @@ function watchSession(): void {
               ? [tab.draft, tab.pane]
               : tab.kind === "environments"
                 ? tab.selected
-                : tab.target,
+                : tab.kind === "runner"
+                  ? tab.target
+                  : tab.kind === "load"
+                    ? [tab.target, JSON.stringify(tab.form)]
+                    : tab.id,
         ),
       );
       void tabs.active;
@@ -614,6 +670,10 @@ function savedId(saved: SavedTab): string {
       return "environments";
     case "runner":
       return `run:${saved.target}`;
+    case "stack":
+      return "stack";
+    case "load":
+      return `load:${saved.target}`;
   }
 }
 
@@ -686,6 +746,12 @@ async function openSaved(saved: SavedTab, taken: Set<string>): Promise<Tab | nul
       return { kind: "environments", id: "environments", selected: saved.selected };
     case "runner":
       return saved.target === "" || findNode(saved.target) ? runnerTab(saved.target) : null;
+    case "stack":
+      return { kind: "stack", id: "stack" };
+    case "load":
+      return saved.target === "" || findNode(saved.target)
+        ? loadTab(saved.target, saved.form)
+        : null;
   }
 }
 
@@ -880,6 +946,50 @@ export function openEnvironments(selected = ""): void {
     return;
   }
   addTab({ kind: "environments", id: "environments", selected });
+}
+
+export function openStack(): void {
+  if (tabs.list.some((tab) => tab.kind === "stack")) {
+    focusTab("stack");
+    return;
+  }
+  addTab({ kind: "stack", id: "stack" });
+}
+
+export function openLoad(target: string): void {
+  const id = `load:${target}`;
+  if (tabs.list.some((tab) => tab.id === id)) {
+    focusTab(id);
+    return;
+  }
+  addTab(loadTab(target));
+}
+
+function loadTab(target: string, form?: Partial<LoadForm>): LoadTab {
+  return {
+    kind: "load",
+    id: `load:${target}`,
+    target,
+    form: { ...newForm(ws.environment), ...form },
+    plan: planFor(ws.tree, target),
+    starting: false,
+    running: false,
+    loadId: "",
+    shape: null,
+    series: [],
+    total: null,
+    perRequest: [],
+    failures: [],
+    report: null,
+    view: "overview",
+    services: [],
+    smooth: true,
+    optionsOpen: false,
+    warnings: [],
+    error: "",
+    shown: "",
+    reopened: null,
+  };
 }
 
 export function openRunner(target: string): void {

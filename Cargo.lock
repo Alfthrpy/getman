@@ -2123,6 +2123,7 @@ dependencies = [
  "getman-core",
  "getrandom 0.4.3",
  "hex",
+ "indexmap 2.14.2",
  "mime_guess",
  "open",
  "percent-encoding",
@@ -2155,6 +2156,7 @@ dependencies = [
  "getrandom 0.3.4",
  "h3",
  "h3-quinn",
+ "hdrhistogram",
  "hex",
  "hmac",
  "http",
@@ -2519,6 +2521,16 @@ dependencies = [
  "allocator-api2",
  "equivalent",
  "foldhash",
+]
+
+[[package]]
+name = "hdrhistogram"
+version = "7.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f49d1053f4708f0af3cf9fc5bffc7e68a914a3c45becb231c80068c9c3f78bea"
+dependencies = [
+ "byteorder",
+ "num-traits",
 ]
 
 [[package]]

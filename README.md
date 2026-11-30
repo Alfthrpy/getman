@@ -298,6 +298,20 @@ Reporters are `cli`, `json`, `junit`, `html`, `csv` and `xlsx`. A run
 takes iterations (`-n`), a CSV or JSON data file (`-d`), `--delay` and
 `--bail`. See [Running in CI](docs/runner.md).
 
+### Load tests and stacks
+
+```sh
+getman stack limit api=cpus:1,mem:512m          # saved on this machine only
+getman load checkout --stack --vus 50 -d 1m -t 'p95<300ms'
+```
+
+`getman load` sends your requests from many users at once, with their
+checks and captures, and reports throughput, latency percentiles and
+failures. `getman stack` runs the repository's compose file with Podman
+within CPU and memory limits you choose, without editing the file, and a
+load test shows what each service used. Both have a view in the UI. See
+[Load testing](docs/load-testing.md) and [Stacks](docs/stack.md).
+
 ### Import and export
 
 ```sh
@@ -441,6 +455,7 @@ to report a vulnerability.
   [WebSocket, SSE and Socket.IO](docs/realtime.md) · [gRPC](docs/grpc.md)
 - [Running in CI](docs/runner.md) ·
   [Examples and mocks](docs/examples-and-mocks.md) ·
+  [Load testing](docs/load-testing.md) · [Stacks](docs/stack.md) ·
   [AI agents](docs/mcp.md) · [Import and export](docs/import-export.md)
 - [Browser UI](docs/browser-ui.md) · [Terminal UI](docs/terminal.md) ·
   [Command line](docs/cli.md) · [Security and privacy](docs/security.md)

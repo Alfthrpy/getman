@@ -316,6 +316,7 @@ node packaging/render.mjs --tag v0.2.0 --dist downloads --out manifests
 | `crates/getman-core/src/checks.rs` | Checks and captures |
 | `crates/getman-core/src/script/` | The JavaScript engine and the `gm` API (`prelude.js`) |
 | `crates/getman-core/src/runner.rs` | Collection runs |
+| `crates/getman-core/src/load/`, `stack/` | Load tests; compose stacks under Podman. `GETMAN_TEST_PODMAN=1` runs the test that needs Podman, and `GETMAN_TEST_IMAGE` names an image it already has |
 | `crates/getman-core/src/import/`, `export/` | Postman and cURL import, code export |
 | `crates/getman/src/commands/` | The command line |
 | `crates/getman/src/server/` | The local server behind the browser UI |

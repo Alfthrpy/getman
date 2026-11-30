@@ -421,6 +421,8 @@ mod tests {
             token: "secret-token".into(),
             port: 7878,
             runs: Mutex::new(HashMap::new()),
+            load: crate::server::load::Jobs::default(),
+            stack: crate::server::stack::Jobs::default(),
             mocks: Mutex::new(HashMap::new()),
             sends: Mutex::new(HashMap::new()),
             realtime: Hub::default(),

@@ -1,9 +1,12 @@
 <script lang="ts">
   import { keyLabel } from "../lib/keys";
+  import { anyRunning } from "../lib/stack";
+  import { stack } from "../lib/stack.svelte";
   import { nextTheme, themeLabel } from "../lib/theme";
   import {
     openDialog,
     openEnvironments,
+    openStack,
     prefs,
     selectEnvironment,
     setTheme,
@@ -27,7 +30,13 @@
 
   // On a phone the less-used buttons fold into this menu.
   let more = $state<{ x: number; y: number } | null>(null);
+  const stackRuns = $derived(anyRunning(stack.containers));
   const moreItems = $derived<MenuItem[]>([
+    {
+      label: "Stack",
+      icon: "container",
+      action: () => openStack(),
+    },
     {
       label: "Import",
       icon: "import",
@@ -114,6 +123,15 @@
     </label>
 
     <button
+      class="icon-btn wide stack"
+      aria-label={stackRuns ? "Stack, running" : "Stack"}
+      title={stackRuns ? "Stack: running" : "Stack"}
+      onclick={() => openStack()}
+    >
+      <Icon name="container" />
+      {#if stackRuns}<span class="live" aria-hidden="true"></span>{/if}
+    </button>
+    <button
       class="icon-btn wide"
       aria-label="Import"
       title="Import a cURL command or Postman export ({keyLabel('alt+i').join(' ')})"
@@ -165,6 +183,21 @@
 {/if}
 
 <style>
+  .stack {
+    position: relative;
+  }
+
+  /* A dot on the button while the stack runs. */
+  .live {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--ok);
+  }
+
   .top {
     grid-area: top;
     display: flex;

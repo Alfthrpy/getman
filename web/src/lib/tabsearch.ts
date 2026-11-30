@@ -41,6 +41,15 @@ export function describeSaved(
       };
     case "environments":
       return { title: "Environments", detail: "", method: "", dirty: false };
+    case "load":
+      return {
+        title: `Load test ${saved.target === "" ? workspaceName : nameOf(saved.target)}`,
+        detail: saved.target,
+        method: "",
+        dirty: false,
+      };
+    case "stack":
+      return { title: "Stack", detail: "", method: "", dirty: false };
     case "runner":
       return {
         title: `Run ${saved.target === "" ? workspaceName : nameOf(saved.target)}`,

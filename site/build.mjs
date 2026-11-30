@@ -74,6 +74,8 @@ export const sections = [
       "grpc",
       "runner",
       "examples-and-mocks",
+      "load-testing",
+      "stack",
       "mcp",
       "import-export",
       "browser-ui",

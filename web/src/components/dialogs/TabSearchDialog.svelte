@@ -32,7 +32,7 @@
         detail:
           tab.kind === "request" || tab.kind === "folder"
             ? (tab.path ?? "Not saved yet")
-            : tab.kind === "runner"
+            : tab.kind === "runner" || tab.kind === "load"
               ? tab.target
               : "",
         method: request ? kindMark(tab.draft.kind) || methodShort(requestMark(tab.draft)) : "",

@@ -3,10 +3,12 @@
 mod export;
 mod import;
 mod init;
+mod load;
 mod mock;
 mod run;
 mod send;
 mod send_grpc;
+mod stack;
 mod stream;
 
 use std::process::ExitCode;
@@ -19,11 +21,13 @@ pub(crate) type Outcome = Result<ExitCode, String>;
 pub(crate) async fn dispatch(cli: Cli) -> Outcome {
     match cli.command {
         Some(Command::Run(args)) => run::run(args).await,
+        Some(Command::Load(args)) => load::load(args).await,
         Some(Command::Send(args)) => send::send(args).await,
         Some(Command::Init(args)) => init::init(&args),
         Some(Command::Import(args)) => import::import(&args),
         Some(Command::Export(args)) => export::export(&args),
         Some(Command::Mock(args)) => mock::mock(args).await,
+        Some(Command::Stack(args)) => stack::stack(args).await,
         Some(Command::Mcp(args)) => {
             let workspace = crate::workspaces::find(args.dir.as_deref())?;
             crate::mcp::serve(workspace).await?;

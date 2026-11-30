@@ -800,3 +800,198 @@ export type GrpcEvent =
   | { event: "headers"; headers: Header[]; time_ms: number }
   | { event: "message"; message: StreamMessage }
   | { event: "done"; execution: Execution };
+
+/** What one service of the stack may use. A value left out stays as the
+ * compose file has it. */
+export interface StackLimit {
+  cpus?: number;
+  memory?: string;
+}
+
+export interface StackSettings {
+  services?: Record<string, StackLimit>;
+  ready?: string;
+}
+
+export interface StackService {
+  name: string;
+  image: string | null;
+  build: boolean;
+  replicas: number;
+  cpus: number | null;
+  memory: string | null;
+  limit: StackLimit;
+  ports: number[];
+}
+
+export interface StackContainer {
+  id: string;
+  name: string;
+  service: string;
+  state: string;
+  health: string | null;
+  exit_code: number;
+  oom_killed: boolean;
+  cpus: number | null;
+  memory: string | null;
+}
+
+export interface StackWarning {
+  service: string | null;
+  message: string;
+}
+
+export interface StackInspection {
+  project: string;
+  files: string[];
+  services: StackService[];
+  warnings: StackWarning[];
+  capacity: { cpus: number; memory_total: number; memory_available: number | null };
+  containers: StackContainer[];
+  fingerprint: string;
+}
+
+/** The server's answer about the stack: what it found, or why it could not. */
+export interface StackAnswer {
+  unsupported?: string;
+  busy?: boolean;
+  config?: StackSettings;
+  inspection?: StackInspection;
+  approved?: boolean;
+  error?: string;
+}
+
+export type StackEvent =
+  { event: "line"; line: string } | { event: "done" } | { event: "error"; error: string };
+
+export interface Latency {
+  p50: number;
+  p90: number;
+  p95: number;
+  p99: number;
+  max: number;
+  mean: number;
+}
+
+export interface LoadTotals {
+  requests: number;
+  failed: number;
+  error_rate: number;
+  rps: number;
+  latency: Latency;
+  failures: Record<
+    "connect" | "timeout" | "send" | "status" | "check" | "request" | "blocked",
+    number
+  >;
+  statuses: Record<string, number>;
+  bytes: number;
+  connections: number;
+  iterations: number;
+  missed: number;
+}
+
+export interface LoadRequestStats {
+  path: string;
+  name: string;
+  method: string;
+  requests: number;
+  failed: number;
+  latency: Latency;
+}
+
+export interface ServiceSample {
+  service: string;
+  cpus: number;
+  cpu_limit: number | null;
+  memory: number;
+  memory_limit: number | null;
+  throttled: number | null;
+  oom_killed: boolean;
+}
+
+export interface LoadPoint {
+  at: number;
+  vus: number;
+  requests: number;
+  failed: number;
+  rps: number;
+  latency: Latency;
+  connections: number;
+  bytes: number;
+  lag_ms: number;
+  containers: ServiceSample[];
+}
+
+export interface LoadShape {
+  vus: number;
+  duration_s: number | null;
+  iterations: number | null;
+  ramp_up_s: number;
+  rate: number | null;
+  cookies: boolean;
+}
+
+/** Failures of one sort, with the details of the first. */
+export interface LoadFailure {
+  request: string;
+  method: string;
+  kind: string | null;
+  status: number | null;
+  message: string;
+  url: string;
+  /** The start of the response's body, where it was read. */
+  body: string | null;
+  count: number;
+  first_at: number;
+}
+
+export interface LoadReport {
+  shape: LoadShape;
+  requests: RunItem[];
+  elapsed_s: number;
+  series: LoadPoint[];
+  total: LoadTotals;
+  per_request: LoadRequestStats[];
+  thresholds: { threshold: string; actual: number | null; passed: boolean }[];
+  failures: LoadFailure[];
+  other_failures: number;
+  warnings: string[];
+  stopped: string | null;
+  passed: boolean;
+}
+
+export type LoadEvent =
+  | { event: "start"; shape: LoadShape; requests: RunItem[]; warnings: string[] }
+  | {
+      event: "tick";
+      point: LoadPoint;
+      total: LoadTotals;
+      per_request: LoadRequestStats[];
+      failures: LoadFailure[];
+    }
+  | { event: "finish"; report: LoadReport }
+  | { event: "error"; error: string };
+
+export interface LoadPlan {
+  requests: RunItem[];
+  targets: { address: string; local: boolean }[];
+  warnings: string[];
+}
+
+export interface LoadListing {
+  id: string;
+  about: RunAbout;
+  vus: number;
+  elapsed_s: number;
+  requests: number;
+  rps: number;
+  p95: number;
+  error_rate: number;
+  passed: boolean;
+}
+
+export interface StoredLoad {
+  id: string;
+  about: RunAbout;
+  report: LoadReport;
+}

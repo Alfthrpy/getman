@@ -399,6 +399,13 @@ fn root_path() -> String {
     "/".to_owned()
 }
 
+/// The most kept of an error response's body when the body is otherwise
+/// only counted.
+const ERROR_EXCERPT: usize = 8 * 1024;
+
+/// Whether a redirect may be followed to a URL.
+pub(crate) type Allow<'a> = &'a (dyn Fn(&url::Url) -> bool + Send + Sync);
+
 /// Sends requests, sharing connections and one cookie jar.
 #[derive(Debug)]
 pub struct HttpClient {
@@ -593,7 +600,10 @@ impl HttpClient {
             cookie,
         };
         let probe = Arc::new(Probe::default());
-        let exchange = timing::measure(Arc::clone(&probe), exchange(&client, wire, &transport));
+        let exchange = timing::measure(
+            Arc::clone(&probe),
+            exchange(&client, wire, &transport, true, None),
+        );
         let result = exchange.await;
         if transport.cookies {
             self.save_cookies_quietly();
@@ -630,6 +640,35 @@ impl HttpClient {
         Ok(response)
     }
 
+    /// Builds the client that requests with these settings go through, so
+    /// that the first of them does not pay for it.
+    pub(crate) fn warm(&self, transport: &Transport) -> Result<()> {
+        self.client(transport).map(drop)
+    }
+
+    /// Sends a request for its figures, as a load test does: the response
+    /// holds the whole body only if `keep_body` is set, and otherwise just
+    /// the start of an error's, though its size is counted either way, and a redirect that `allow` refuses is not
+    /// followed. Also returns whether a new connection was opened.
+    pub(crate) async fn measured(
+        &self,
+        outgoing: &Outgoing,
+        transport: Transport,
+        keep_body: bool,
+        allow: Allow<'_>,
+    ) -> Result<(Response, bool)> {
+        check_route(outgoing, &transport)?;
+        let client = self.client(&transport)?;
+        let wire = wire(outgoing).await?;
+        let probe = Arc::new(Probe::default());
+        let response = timing::measure(
+            Arc::clone(&probe),
+            exchange(&client, wire, &transport, keep_body, Some(allow)),
+        )
+        .await?;
+        Ok((response, probe.connects() > 0))
+    }
+
     /// Sends a request and returns once the response headers arrive,
     /// leaving the body to be read as it streams in. The timeout covers
     /// only the wait for the headers. Also returns the milliseconds that
@@ -643,7 +682,7 @@ impl HttpClient {
         let wire = wire(outgoing).await?;
         let started = Instant::now();
         let deadline = deadline(&transport);
-        let (response, _) = follow(&client, wire, &transport, deadline).await?;
+        let (response, _) = follow(&client, wire, &transport, deadline, None).await?;
         Ok((response, millis(started.elapsed())))
     }
 
@@ -1121,6 +1160,7 @@ async fn follow(
     mut wire: Wire,
     transport: &Transport,
     deadline: Option<tokio::time::Instant>,
+    allow: Option<Allow<'_>>,
 ) -> Result<(Incoming, Vec<Hop>)> {
     let mut hops: Vec<Hop> = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -1152,6 +1192,10 @@ async fn follow(
                 wire.url
             )));
         }
+        // A redirect somewhere the caller did not agree to is the answer.
+        if allow.is_some_and(|allow| !allow(&next)) {
+            return Ok((incoming, hops));
+        }
         if hops.len() >= transport.max_redirects as usize {
             return Err(Error::Http(format!(
                 "Stopped following redirects: there are more than {}, the most the max_redirects setting allows. The last one led to {next}",
@@ -1174,10 +1218,16 @@ async fn follow(
 }
 
 /// Sends the request and reads the response, inside the timing scope.
-async fn exchange(client: &Session, wire: Wire, transport: &Transport) -> Result<Response> {
+async fn exchange(
+    client: &Session,
+    wire: Wire,
+    transport: &Transport,
+    keep_body: bool,
+    allow: Option<Allow<'_>>,
+) -> Result<Response> {
     let started = Instant::now();
     let deadline = deadline(transport);
-    let (mut response, hops) = follow(client, wire, transport, deadline).await?;
+    let (mut response, hops) = follow(client, wire, transport, deadline, allow).await?;
     let headers_ms = millis(started.elapsed());
 
     let status = response.status;
@@ -1197,6 +1247,9 @@ async fn exchange(client: &Session, wire: Wire, transport: &Transport) -> Result
         .collect();
 
     let limit = match usize::try_from(transport.max_body_bytes) {
+        // A body that is only counted is read to its end, which also
+        // leaves the connection fit for the next request.
+        _ if !keep_body => usize::MAX,
         Ok(0) | Err(_) => usize::MAX,
         Ok(limit) => limit,
     };
@@ -1210,6 +1263,7 @@ async fn exchange(client: &Session, wire: Wire, transport: &Transport) -> Result
     let mut body = Vec::new();
     let mut truncated = false;
     let mut stream_open = false;
+    let mut discarded = 0_u64;
     loop {
         let chunk = match until(deadline, response.chunk()).await {
             Ok(chunk) => match chunk? {
@@ -1223,6 +1277,17 @@ async fn exchange(client: &Session, wire: Wire, transport: &Transport) -> Result
             }
             Err(e) => return Err(e),
         };
+        if !keep_body {
+            // The start of an error's body says what went wrong.
+            let wanted = if status >= http::StatusCode::BAD_REQUEST {
+                ERROR_EXCERPT.saturating_sub(body.len()).min(chunk.len())
+            } else {
+                0
+            };
+            body.extend_from_slice(&chunk[..wanted]);
+            discarded += (chunk.len() - wanted) as u64;
+            continue;
+        }
         let room = limit - body.len();
         if chunk.len() > room {
             body.extend_from_slice(&chunk[..room]);
@@ -1250,7 +1315,7 @@ async fn exchange(client: &Session, wire: Wire, transport: &Transport) -> Result
         url,
         size: Size {
             headers: header_bytes as u64,
-            body: body.len() as u64,
+            body: body.len() as u64 + discarded,
         },
         headers,
         body: Payload(body),

@@ -65,6 +65,23 @@ A workspace is a folder you chose. Getman reads and writes only inside it:
 - Files are written atomically, so a crash never leaves a request half
   written.
 
+## Stacks and load tests
+
+Two features reach beyond the workspace, and both wait for you.
+
+**[Stacks](stack.md)** run a compose file, which can run anything on your
+machine. Getman starts one only when you ask, after showing it to you the
+first time and again whenever what it describes changes. That approval is
+kept in your configuration folder, so a repository cannot grant it to
+itself. It does not cover the contents of Dockerfiles or mounted scripts.
+Compose files are read from inside the repository around the workspace,
+which may be above the workspace folder. Scripts and `getman mcp` cannot
+control stacks.
+
+**[Load tests](load-testing.md)** send only to this machine unless you
+allow another server by name, on the command line or in the UI. That holds
+for redirects and for addresses captured during a test.
+
 ## Secrets
 
 - Values only you should have, such as tokens and passwords, go in

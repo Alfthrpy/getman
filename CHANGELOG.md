@@ -6,6 +6,20 @@ All notable changes to Getman are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Load tests: `getman load` and a Load test view send requests from many
+  virtual users at once, with checks, captures and cookies for each user,
+  an optional rate, thresholds, figures for every second and the 20 newest
+  reports kept. Servers beyond this machine must be allowed by name. See
+  [Load testing](docs/load-testing.md).
+- Stacks: `getman stack` and a Stack view run the repository's compose file
+  with Podman as a project of its own, with CPU and memory limits kept in
+  `.getman/stack.yaml`; the compose file is not changed. Getman asks before
+  starting a stack that is new to this machine or has changed.
+  `getman load --stack` and the Load test view show what each service used.
+  See [Stacks](docs/stack.md).
+
 ## [0.4.0] - 2026-11-15
 
 ### Added

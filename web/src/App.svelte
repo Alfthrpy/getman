@@ -7,11 +7,13 @@
   import FolderView from "./components/FolderView.svelte";
   import GrpcRequestView from "./components/grpc/GrpcRequestView.svelte";
   import { grpcPrimary } from "./lib/grpc.svelte";
+  import LoadView from "./components/LoadView.svelte";
   import Notices from "./components/Notices.svelte";
   import RequestView from "./components/request/RequestView.svelte";
   import RunnerView from "./components/RunnerView.svelte";
   import Sidebar from "./components/Sidebar.svelte";
   import SignedOut from "./components/SignedOut.svelte";
+  import StackView from "./components/StackView.svelte";
   import TabStrip from "./components/TabStrip.svelte";
   import TopBar from "./components/TopBar.svelte";
   import Welcome from "./components/Welcome.svelte";
@@ -258,6 +260,12 @@
           {/key}
         {:else if tab.kind === "environments"}
           <EnvironmentsView {tab} />
+        {:else if tab.kind === "load"}
+          {#key tab.id}
+            <LoadView {tab} />
+          {/key}
+        {:else if tab.kind === "stack"}
+          <StackView />
         {:else if tab.kind === "runner"}
           {#key tab.id}
             <RunnerView {tab} />

@@ -20,6 +20,9 @@ import type {
   FilesImport,
   ImportReport,
   Language,
+  LoadEvent,
+  LoadListing,
+  LoadPlan,
   LocalState,
   MockServer,
   Node,
@@ -30,6 +33,11 @@ import type {
   ResolvedVar,
   RunEvent,
   RunListing,
+  StackAnswer,
+  StackContainer,
+  StackEvent,
+  StackSettings,
+  StoredLoad,
   StoredRun,
   Token,
   TrashItem,
@@ -140,6 +148,22 @@ export interface OAuthArgs {
   environment?: string | null;
 }
 
+export interface LoadArgs {
+  targets: string[];
+  environment?: string | null;
+  vus: number;
+  duration_s?: number | null;
+  iterations?: number | null;
+  ramp_up_s?: number;
+  rate?: number | null;
+  cookies?: boolean;
+  thresholds?: string[];
+  /** Servers beyond this machine the person agreed to test. */
+  allow_hosts?: string[];
+  /** Samples the stack's containers while the test runs. */
+  watch_stack?: boolean;
+}
+
 export interface RunArgs {
   target: string;
   /** Folders and requests to run in this order, instead of `target`. */
@@ -247,6 +271,25 @@ export const api = {
   writeHeaderPresets: (presets: HeaderPreset[]) => call("PUT", "/header-presets", presets),
 
   cancelRun: (id: string) => post("/run/cancel", { id }),
+
+  loadPlan: (args: LoadArgs) => post<LoadPlan>("/load/plan", args),
+  /** Runs a load test; its figures arrive each second. Resolves when it ends. */
+  loadStart: (args: LoadArgs, onEvent: (event: LoadEvent) => void, onStart: (id: string) => void) =>
+    streamed("/load", args, onEvent, (headers) => onStart(headers.get("x-load-id") ?? "")),
+  loadCancel: (id: string) => post("/load/cancel", { id }),
+  loads: () => call<LoadListing[]>("GET", "/loads"),
+  readLoad: (id: string) => post<StoredLoad>("/loads/read", { id }),
+  deleteLoad: (id: string) => post("/loads/delete", { id }),
+
+  stackInspect: () => post<StackAnswer>("/stack/inspect"),
+  stackSave: (settings: StackSettings) => post<StackAnswer>("/stack/config", settings),
+  stackStatus: () => call<{ busy: boolean; containers: StackContainer[] }>("GET", "/stack/status"),
+  stackLogs: (service: string) => post<{ text: string }>("/stack/logs", { service }),
+  /** Starts the stack; what compose prints arrives as it is printed. */
+  stackUp: (fingerprint: string, approve: boolean, onEvent: (event: StackEvent) => void) =>
+    streamed("/stack/up", { fingerprint, approve }, onEvent),
+  stackDown: (volumes: boolean, onEvent: (event: StackEvent) => void) =>
+    streamed("/stack/down", { volumes }, onEvent),
 
   runs: () => call<RunListing[]>("GET", "/runs"),
   readRun: (id: string) => post<StoredRun>("/runs/read", { id }),
@@ -403,6 +446,32 @@ export const api = {
     }
   },
 };
+
+/** Posts `body` and hands over each JSON line of the answer as it arrives. */
+async function streamed<T>(
+  path: string,
+  body: unknown,
+  onEvent: (event: T) => void,
+  onHeaders?: (headers: Headers) => void,
+): Promise<void> {
+  let response: globalThis.Response;
+  try {
+    response = await fetch(`/api${path}`, {
+      method: "POST",
+      headers: { "x-getman-token": token(), "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError("Getman is not answering.", 0, "offline");
+  }
+  if (!response.ok || !response.body) {
+    const data = (await response.json().catch(() => ({}))) as { error?: string; code?: string };
+    if (response.status === 401 && data.code === "token") onSignedOut();
+    throw new ApiError(data.error ?? response.statusText, response.status);
+  }
+  onHeaders?.(response.headers);
+  await readLines(response.body, (line) => onEvent(JSON.parse(line) as T));
+}
 
 /** Reads a stream of JSON lines until it ends. */
 async function readLines(

@@ -1,7 +1,15 @@
 <script lang="ts">
   import { overflowFade } from "../lib/actions";
   import { keyLabel } from "../lib/keys";
-  import { isDirty, newRequestIn, openRunner, save, ws, type FolderTab } from "../lib/store.svelte";
+  import {
+    isDirty,
+    newRequestIn,
+    openLoad,
+    openRunner,
+    save,
+    ws,
+    type FolderTab,
+  } from "../lib/store.svelte";
   import type { Auth, Settings } from "../lib/types";
   import Icon from "./Icon.svelte";
   import MockPanel from "./MockPanel.svelte";
@@ -48,6 +56,8 @@
       >
       <button class="btn" onclick={() => openRunner(tab.path)}
         ><Icon name="play" /> Run {root ? "all" : "folder"}</button
+      >
+      <button class="btn" onclick={() => openLoad(tab.path)}><Icon name="clock" /> Load test</button
       >
       <button
         class="btn primary"

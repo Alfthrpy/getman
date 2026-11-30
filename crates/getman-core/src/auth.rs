@@ -238,19 +238,7 @@ impl Authenticator {
                 if first.status != 401 {
                     return Ok(first);
                 }
-                // A server may offer several algorithms, preferred first.
-                let challenges: Vec<_> = first
-                    .headers
-                    .iter()
-                    .filter(|h| h.name.eq_ignore_ascii_case("www-authenticate"))
-                    .filter_map(|h| parse_challenge(&h.value))
-                    .collect();
-                let Some(challenge) = challenges
-                    .iter()
-                    .find(|c| digest_hash(c).is_some())
-                    .or(challenges.first())
-                    .cloned()
-                else {
+                let Some(challenge) = digest_challenge(&first) else {
                     return Ok(first);
                 };
                 let header = digest_header(
@@ -270,6 +258,52 @@ impl Authenticator {
                 http.send(outgoing, transport).await
             }
             _ => http.send(outgoing, transport).await,
+        }
+    }
+
+    /// [`Self::send`] for a load test, which wants the figures of a
+    /// response more than its body; see [`HttpClient::measured`].
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn measured(
+        &self,
+        http: &HttpClient,
+        auth: &Auth,
+        vars: &VarStack,
+        outgoing: &mut Outgoing,
+        transport: Transport,
+        keep_body: bool,
+        allow: crate::http::Allow<'_>,
+    ) -> Result<(Response, bool)> {
+        match auth {
+            Auth::Digest { username, password } => {
+                let first = http
+                    .measured(outgoing, transport.clone(), keep_body, allow)
+                    .await?;
+                if first.0.status != 401 {
+                    return Ok(first);
+                }
+                let Some(challenge) = digest_challenge(&first.0) else {
+                    return Ok(first);
+                };
+                let header = digest_header(
+                    &challenge,
+                    &vars.render(username),
+                    &vars.render(password),
+                    outgoing,
+                )?;
+                set_header(&mut outgoing.headers, "Authorization", header);
+                let (response, connected) =
+                    http.measured(outgoing, transport, keep_body, allow).await?;
+                Ok((response, connected || first.1))
+            }
+            Auth::Oauth2(settings) => {
+                let token = self
+                    .token(http, settings, vars, transport.clone(), false)
+                    .await?;
+                oauth2::apply_token(&oauth2::render(settings, vars), &token, outgoing)?;
+                http.measured(outgoing, transport, keep_body, allow).await
+            }
+            _ => http.measured(outgoing, transport, keep_body, allow).await,
         }
     }
 
@@ -639,6 +673,22 @@ fn sha256_hex(data: &[u8]) -> String {
 
 fn sha512_256_hex(data: &[u8]) -> String {
     hex::encode(sha2::Sha512_256::digest(data))
+}
+
+/// The Digest challenge to answer: a server may offer several
+/// algorithms, preferred first.
+fn digest_challenge(response: &Response) -> Option<HashMap<String, String>> {
+    let challenges: Vec<_> = response
+        .headers
+        .iter()
+        .filter(|h| h.name.eq_ignore_ascii_case("www-authenticate"))
+        .filter_map(|h| parse_challenge(&h.value))
+        .collect();
+    challenges
+        .iter()
+        .find(|c| digest_hash(c).is_some())
+        .or(challenges.first())
+        .cloned()
 }
 
 #[cfg(test)]

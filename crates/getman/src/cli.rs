@@ -3,7 +3,9 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use getman_core::load::Threshold;
 use getman_core::model::{HttpVersion, Proxy, Settings};
+use getman_core::stack::LimitChange;
 
 /// A local-first API client. Requests are plain YAML files in your
 /// repository; no account, no cloud.
@@ -34,6 +36,9 @@ pub(crate) enum Command {
     Tui(TuiArgs),
     /// Run a folder or the whole workspace and report the results, for CI.
     Run(RunArgs),
+    /// Load test requests: many virtual users at once, with latency
+    /// percentiles and thresholds.
+    Load(LoadArgs),
     /// Send one request and print the response body, or connect to a
     /// WebSocket, event stream or Socket.IO request and print its messages.
     Send(SendArgs),
@@ -53,6 +58,165 @@ pub(crate) enum Command {
     /// Let AI agents use the workspace: a Model Context Protocol server on
     /// standard input and output.
     Mcp(McpArgs),
+    /// Run the containers of the repository's compose file with Podman,
+    /// within CPU and memory limits set for this machine.
+    Stack(StackArgs),
+}
+
+#[derive(Debug, Args)]
+#[allow(clippy::struct_excessive_bools)]
+pub(crate) struct LoadArgs {
+    /// Folders or requests each user sends in order, as paths in the
+    /// workspace or on disk. The whole workspace when left out.
+    #[arg(value_name = "TARGET")]
+    pub(crate) targets: Vec<String>,
+
+    #[command(flatten)]
+    pub(crate) workspace: WorkspaceArgs,
+
+    /// Environment to use, by file name or display name.
+    #[arg(long, short = 'e', value_name = "NAME", env = "GETMAN_ENVIRONMENT")]
+    pub(crate) env: Option<String>,
+
+    /// Set a variable for this test, overriding every other value. Repeat
+    /// for more.
+    #[arg(long = "var", value_name = "NAME=VALUE", value_parser = parse_var)]
+    pub(crate) vars: Vec<(String, String)>,
+
+    #[command(flatten)]
+    pub(crate) net: NetArgs,
+
+    /// Virtual users sending at the same time.
+    #[arg(long, short = 'u', value_name = "USERS", default_value_t = 10)]
+    pub(crate) vus: u32,
+
+    /// How long to keep sending, such as 90s or 5m. 30s unless
+    /// --iterations is given.
+    #[arg(long, short = 'd', value_name = "TIME", value_parser = parse_duration)]
+    pub(crate) duration: Option<std::time::Duration>,
+
+    /// Stop after this many passes through the requests, all users
+    /// together.
+    #[arg(long, short = 'n', value_name = "COUNT")]
+    pub(crate) iterations: Option<u64>,
+
+    /// Time over which the users, or with --rate the rate, build up.
+    #[arg(long, value_name = "TIME", value_parser = parse_duration)]
+    pub(crate) ramp_up: Option<std::time::Duration>,
+
+    /// Iterations to start a second. Latency then counts from the moment
+    /// one was due, so a server that slows down cannot hide it.
+    #[arg(long, value_name = "PER_SECOND")]
+    pub(crate) rate: Option<f64>,
+
+    /// Keep no cookies. Otherwise each user keeps its own.
+    #[arg(long)]
+    pub(crate) no_cookies: bool,
+
+    /// What the test must meet, such as p95<300ms, error_rate<1% or
+    /// rps>200. Repeat for more.
+    #[arg(long = "threshold", short = 't', value_name = "EXPR", value_parser = parse_threshold)]
+    pub(crate) thresholds: Vec<Threshold>,
+
+    /// A server beyond this machine that may be load tested, as host or
+    /// host:port. Repeat for more.
+    #[arg(long = "allow-host", value_name = "HOST")]
+    pub(crate) allow_hosts: Vec<String>,
+
+    /// Reporters: `cli` (the default) and `json`, optionally followed by
+    /// `=PATH` to write to a file. Repeat for more.
+    #[arg(long = "reporter", short = 'r', value_name = "NAME[=PATH]", value_parser = parse_load_reporter)]
+    pub(crate) reporters: Vec<LoadReporter>,
+
+    /// Start the stack for the test if it is not running, stop it again
+    /// afterwards, and report what its containers used.
+    #[arg(long)]
+    pub(crate) stack: bool,
+
+    /// With --stack: start without asking, even if this version of the
+    /// stack is new to this machine.
+    #[arg(long, short, requires = "stack")]
+    pub(crate) yes: bool,
+
+    /// Keep the report in the workspace's git-ignored .getman folder, where
+    /// the browser UI's Load test view lists past tests. The newest 20 are
+    /// kept.
+    #[arg(long)]
+    pub(crate) save: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum LoadReporterKind {
+    Cli,
+    Json,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LoadReporter {
+    pub(crate) kind: LoadReporterKind,
+    pub(crate) path: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct StackArgs {
+    #[command(subcommand)]
+    pub(crate) command: StackCommand,
+
+    #[command(flatten)]
+    pub(crate) workspace: WorkspaceArgs,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum StackCommand {
+    /// Show the services, their limits and what is running. Starts nothing.
+    Status,
+    /// Save limits for services, in the workspace's git-ignored .getman
+    /// folder. The compose file is not changed.
+    Limit(StackLimitArgs),
+    /// Start the stack and wait until it is up, or apply changed limits to
+    /// a running one.
+    Up(StackUpArgs),
+    /// Stop the stack and remove its containers.
+    Down {
+        /// Remove the stack's volumes too, with the data in them.
+        #[arg(long)]
+        volumes: bool,
+    },
+    /// Print what the services logged.
+    Logs {
+        /// Service to show. Shows every service when left out.
+        service: Option<String>,
+
+        /// Lines to show from the end of each log.
+        #[arg(long, short = 'n', value_name = "LINES", default_value_t = 100)]
+        tail: usize,
+    },
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct StackLimitArgs {
+    /// A service's limits, such as api=cpus:1,mem:512m, or api=none to
+    /// remove them. A value left out is kept.
+    #[arg(value_name = "SERVICE=LIMITS", value_parser = parse_limit, required_unless_present = "ready")]
+    pub(crate) changes: Vec<LimitChange>,
+
+    /// An http address on this machine that answers once the stack is
+    /// ready. Empty to remove it.
+    #[arg(long, value_name = "URL")]
+    pub(crate) ready: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct StackUpArgs {
+    /// Limits for this start only, such as api=cpus:1,mem:512m. Repeat for
+    /// more services.
+    #[arg(long = "limit", value_name = "SERVICE=LIMITS", value_parser = parse_limit)]
+    pub(crate) limits: Vec<LimitChange>,
+
+    /// Start without asking, even if this version of the stack is new to
+    /// this machine.
+    #[arg(long, short)]
+    pub(crate) yes: bool,
 }
 
 #[derive(Debug, Args, Default)]
@@ -405,6 +569,43 @@ pub(crate) struct McpArgs {
     pub(crate) dir: Option<PathBuf>,
 }
 
+/// A length of time: `90`, `90s`, `5m`, `1h` or `500ms`.
+fn parse_duration(text: &str) -> Result<std::time::Duration, String> {
+    let text = text.trim();
+    let invalid = || format!("{text:?} should be a time, such as 90s, 5m or 500ms");
+    let end = text
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(text.len());
+    let (number, unit) = text.split_at(end);
+    let number: f64 = number.parse().map_err(|_| invalid())?;
+    let scale = match unit.trim() {
+        "ms" => 0.001,
+        "" | "s" => 1.0,
+        "m" => 60.0,
+        "h" => 3600.0,
+        _ => return Err(invalid()),
+    };
+    std::time::Duration::try_from_secs_f64(number * scale).map_err(|_| invalid())
+}
+
+fn parse_threshold(text: &str) -> Result<Threshold, String> {
+    text.parse().map_err(|e: getman_core::Error| e.to_string())
+}
+
+fn parse_load_reporter(text: &str) -> Result<LoadReporter, String> {
+    let (kind, path) = match text.split_once('=') {
+        Some((kind, path)) => (kind, Some(PathBuf::from(path))),
+        None => (text, None),
+    };
+    let kind = LoadReporterKind::from_str(kind, true)
+        .map_err(|_| format!("{kind:?} is not a reporter; use cli or json"))?;
+    Ok(LoadReporter { kind, path })
+}
+
+fn parse_limit(text: &str) -> Result<LimitChange, String> {
+    text.parse().map_err(|e: getman_core::Error| e.to_string())
+}
+
 fn parse_var(text: &str) -> Result<(String, String), String> {
     let (name, value) = text
         .split_once('=')
@@ -470,6 +671,28 @@ mod tests {
     #[test]
     fn the_command_line_is_consistent() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn load_durations_and_reporters_parse() {
+        use std::time::Duration;
+        for (text, millis) in [
+            ("90", 90_000),
+            ("90s", 90_000),
+            ("1.5m", 90_000),
+            ("500ms", 500),
+            ("1h", 3_600_000),
+        ] {
+            assert_eq!(parse_duration(text), Ok(Duration::from_millis(millis)));
+        }
+        for bad in ["", "s", "1d", "-1s", "1e99"] {
+            assert!(parse_duration(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(
+            parse_load_reporter("json=out.json").unwrap().path,
+            Some("out.json".into())
+        );
+        assert!(parse_load_reporter("junit").is_err());
     }
 
     #[test]

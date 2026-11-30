@@ -17,6 +17,7 @@ pub mod http;
 mod http3;
 pub mod import;
 mod lenient;
+pub mod load;
 pub mod mock;
 pub mod model;
 mod multipart;
@@ -24,6 +25,7 @@ pub mod prepare;
 pub mod realtime;
 pub mod runner;
 pub mod script;
+pub mod stack;
 #[cfg(test)]
 mod test_server;
 pub mod time;

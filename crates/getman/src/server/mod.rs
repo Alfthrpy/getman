@@ -15,8 +15,10 @@ mod background;
 mod graphql;
 mod grpc;
 mod history;
+mod load;
 mod presets;
 mod realtime;
+mod stack;
 mod token;
 
 pub use background::{Options, Server};
@@ -47,6 +49,8 @@ pub(crate) struct AppState {
     pub(crate) token: String,
     pub(crate) port: u16,
     pub(crate) runs: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    pub(crate) stack: stack::Jobs,
+    pub(crate) load: load::Jobs,
     /// Requests being sent from the UI, by the id it gave them.
     pub(crate) sends: Mutex<HashMap<String, Cancel>>,
     pub(crate) history: history::History,
@@ -84,6 +88,7 @@ impl AppState {
     pub(crate) fn shutdown(&self) {
         self.realtime.close_all();
         self.grpc.cancel_all();
+        self.load.cancel_all();
         for cancel in self.sends.lock().expect("sends lock").values() {
             cancel.cancel();
         }
@@ -154,6 +159,8 @@ fn state(workspace: Workspace, token: String, port: u16) -> Arc<AppState> {
         sends: Mutex::new(HashMap::new()),
         realtime: realtime::Hub::default(),
         grpc: grpc::Calls::default(),
+        stack: stack::Jobs::default(),
+        load: load::Jobs::default(),
     })
 }
 
@@ -290,6 +297,8 @@ mod tests {
             sends: Mutex::new(HashMap::new()),
             realtime: realtime::Hub::default(),
             grpc: grpc::Calls::default(),
+            stack: stack::Jobs::default(),
+            load: load::Jobs::default(),
         });
         (dir, router(state))
     }

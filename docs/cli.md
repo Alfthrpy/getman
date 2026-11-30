@@ -6,6 +6,8 @@ getman open [DIR]              the same
 getman desktop [DIR]           open the desktop app's window (macOS, Linux)
 getman tui [DIR]               open the terminal UI
 getman run [TARGET]...         run folders, requests or the workspace, for CI
+getman load [TARGET]...        load test requests with many users at once
+getman stack COMMAND           run the compose file with Podman, within limits
 getman send REQUEST            send one request, print the body, or
                                connect to a WebSocket, SSE or Socket.IO one
 getman init [DIR]              create a workspace
@@ -16,8 +18,8 @@ getman mcp [DIR]               let AI agents use the workspace
 ```
 
 Every command finds the workspace by looking for `getman.yaml` in the
-current directory and its parents. `run`, `send`, `import`, `export` and
-`mock` take `-w DIR` (`--workspace DIR`) to point elsewhere; `open`, `tui`
+current directory and its parents. `run`, `load`, `stack`, `send`, `import`,
+`export` and `mock` take `-w DIR` (`--workspace DIR`) to point elsewhere; `open`, `tui`
 and `mcp` take the directory as `DIR`. `getman help COMMAND` or `getman
 COMMAND --help` shows every option, and `-V` (`--version`) prints the
 version.
@@ -226,6 +228,38 @@ on 127.0.0.1, and prints each request it answers. See
 It lists the examples it serves, picks up examples saved while it runs,
 and runs until <kbd>Ctrl</kbd> <kbd>C</kbd>.
 
+## getman load
+
+Sends the requests from many virtual users at once and reports latency,
+throughput and failures. See [Load testing](load-testing.md) for how a
+test runs and what fails.
+
+| Option | |
+| --- | --- |
+| `TARGET...` | Folders or requests each user sends in order. Without one, the whole workspace |
+| `-u`, `--vus USERS` | Virtual users. Default 10, at most 2000 |
+| `-d`, `--duration TIME` | How long to send, such as `90s` or `5m`. Default 30 s |
+| `-n`, `--iterations COUNT` | Stop after this many passes through the requests |
+| `--ramp-up TIME` | Build up the users, or the rate, over this time |
+| `--rate PER_SECOND` | Iterations to start a second |
+| `--no-cookies` | Keep no cookies; otherwise each user keeps its own |
+| `-t`, `--threshold EXPR` | What the test must meet, such as `p95<300ms`. Repeat for more |
+| `--allow-host HOST` | A server beyond this machine that may be tested. Repeat for more |
+| `--stack` | Start the stack for the test if it is not running, stop it afterwards, and report its usage |
+| `-y`, `--yes` | With `--stack`: start without asking |
+| `-e`, `--env NAME` | Environment |
+| `--var NAME=VALUE` | Set a variable for this test |
+| `-r`, `--reporter NAME[=PATH]` | `cli` (default) and `json` |
+| `--save` | Keep the report in `.getman/loads` |
+| `--http-version`, `--proxy` | As for `run` |
+| `-w`, `--workspace DIR` | The workspace |
+
+## getman stack
+
+Runs the repository's compose file with Podman, within CPU and memory
+limits set for this machine: `status`, `limit`, `up`, `down` and `logs`.
+See [Stacks](stack.md).
+
 ## getman mcp
 
 Serves the workspace to AI agents over the Model Context Protocol, on
@@ -241,7 +275,7 @@ standard input and output. Your agent's app starts it; see
 | | |
 | --- | --- |
 | 0 | Success |
-| 1 | `run`: a request, test or check failed, or the run was stopped early by `--bail` or <kbd>Ctrl</kbd> <kbd>C</kbd>. A run a script ended with `stopExecution()` exits 0 when nothing failed. `send`: the request could not be sent, a script failed, a test or check failed, or a gRPC call ended with a status other than `0 OK`. `import`: some files of a folder could not be imported |
+| 1 | `load`: a threshold was missed, a request failed with none set, or the test was stopped. `run`: a request, test or check failed, or the run was stopped early by `--bail` or <kbd>Ctrl</kbd> <kbd>C</kbd>. A run a script ended with `stopExecution()` exits 0 when nothing failed. `send`: the request could not be sent, a script failed, a test or check failed, or a gRPC call ended with a status other than `0 OK`. `import`: some files of a folder could not be imported |
 | 2 | The command could not do its work: bad arguments, no workspace, an unknown environment or target, a file that cannot be read or written |
 | 130 | `send` on a connection: a second <kbd>Ctrl</kbd> <kbd>C</kbd> |
 
@@ -249,7 +283,7 @@ standard input and output. Your agent's app starts it; see
 
 | Variable | |
 | --- | --- |
-| `GETMAN_ENVIRONMENT` | The environment for `run`, `send` and code exports, as `-e` gives it. `-e` wins. `export --to postman` ignores it |
+| `GETMAN_ENVIRONMENT` | The environment for `run`, `load`, `send` and code exports, as `-e` gives it. `-e` wins. `export --to postman` ignores it |
 | `GETMAN_<NAME>` | Read in requests as `{{$env.GETMAN_NAME}}`; no other environment variable can be read. See [Variables](variables.md#secrets-from-the-environment) |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY` | The proxy, while a request's proxy setting is the default, `system`. See [Proxies](http.md#proxies) |
 | `NO_COLOR`, `CLICOLOR`, `CLICOLOR_FORCE` | Colour; see below |

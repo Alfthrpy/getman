@@ -198,6 +198,10 @@
             <Icon name="folder" />
           {:else if tab.kind === "environments"}
             <Icon name="globe" />
+          {:else if tab.kind === "load"}
+            <Icon name="clock" />
+          {:else if tab.kind === "stack"}
+            <Icon name="container" />
           {:else}
             <Icon name="play" />
           {/if}

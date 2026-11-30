@@ -41,6 +41,8 @@ Getman is a local-first, open-source API client. Send HTTP requests, inspect res
 - Variables: globals < workspace < environment < folders < request < data row < script locals; dynamic values like `{{$uuid}}`.
 - Scripts: JavaScript pre-request and post-response scripts with the `gm` API; declarative checks (`status == 200`) and captures (`token: json.access_token`).
 - Runner: iterations, CSV/JSON data, delay, bail, cancel; streamed results; CLI, JSON, JUnit, HTML, CSV and XLSX reports; the last 20 runs kept.
+- Load tests: virtual users, ramp-up, rate, thresholds, per-second figures; HTTP/1.1 and HTTP/2, no scripts.
+- Stacks: the repository's compose file run with Podman within CPU and memory limits, Linux tested.
 - Examples and mocks: saved responses on requests, served by `getman mock`; `getman mcp` serves the workspace to AI agents.
 - Import: Postman, OpenAPI and Swagger, HAR, Insomnia, Hoppscotch, Bruno, cURL. Export: Postman collections and environments, OpenAPI 3.1.
 - Code export: cURL, HTTPie, Wget, PowerShell, raw HTTP, fetch, axios, Node.js, Python, Go, Rust, Java, Kotlin, C#, Swift, PHP, Ruby, Dart, and grpcurl for gRPC; optionally with `{{variables}}` kept.

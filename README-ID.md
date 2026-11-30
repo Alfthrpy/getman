@@ -214,6 +214,8 @@ getman send REQUEST            send one request and print the body, or
 getman init [DIR]              create a workspace
 getman import FILE|DIR         import collections, specs, HAR files or cURL
 getman export [ITEM] --to X    a request as code, a folder as Postman or OpenAPI
+getman load [TARGET]...        load test request dengan banyak user sekaligus
+getman stack PERINTAH          jalankan file compose dengan Podman, dengan batas
 getman mock [FOLDER]           serve saved examples as a mock API
 getman mcp [DIR]               let AI agents use the workspace
 ```
@@ -245,6 +247,15 @@ Orders API with the staging environment: 3 requests
 ```
 
 Reporter-nya adalah `cli`, `json`, `junit`, `html`, `csv` dan `xlsx`. Sebuah run bisa memakai iterasi (`-n`), file data CSV atau JSON (`-d`), `--delay` dan `--bail`. Lihat [Menjalankan di CI](docs/runner.md).
+
+### Load test dan stack
+
+```sh
+getman stack limit api=cpus:1,mem:512m          # disimpan di mesin ini saja
+getman load checkout --stack --vus 50 -d 1m -t 'p95<300ms'
+```
+
+`getman load` mengirim request kamu dari banyak user sekaligus, lengkap dengan check dan capture, lalu melaporkan throughput, persentil latency, dan kegagalan. `getman stack` menjalankan file compose di repository dengan Podman dalam batas CPU dan memori yang kamu pilih, tanpa mengubah filenya, dan load test menampilkan pemakaian tiap service. Keduanya punya tampilan di UI. Lihat [Load testing](docs/load-testing.md) dan [Stack](docs/stack.md).
 
 ### Import dan export
 
