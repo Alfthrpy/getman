@@ -24,8 +24,8 @@ Before you start, the view says which servers the test sends to and what
 will not work as a run does, such as a variable with no value. **Try one
 pass** sends each request once, as one user, and shows how each went and,
 for those that failed, what was sent and what the server said. Nothing is
-kept. **Download JSON** saves the report of the test shown, as `-r json`
-writes it.
+kept. **Download JSON** saves the report of the test shown: the `report` part
+of what `-r json` writes.
 
 | Tab | |
 | --- | --- |
@@ -33,7 +33,7 @@ writes it.
 | Errors | Each sort of failure with how often it happened. Open one to see where it was sent, why it failed and the response body of the first one |
 | Requests | The answers by class (2xx, 3xx, 4xx, 5xx, and requests that got none) with the status codes behind them, the data received, passes, connections opened and, with a rate, missed passes; then each request's counts and latency |
 | Services | CPU and memory of the stack's services against their limits, when watched |
-| Past tests | The reports kept |
+| Past tests | The reports kept, each with how it was set up and, if it failed, why. Name a test with the pencil, and mark one as the **baseline** with the bookmark: a later test of the same requests and environment then says how it differs from it, figure by figure. Tick two tests and choose **Compare** to see them side by side. A baseline is kept when older tests are deleted |
 
 With several services, the chips above the service charts choose which to
 show: click one to see it alone, click more to add them, and **All** to see

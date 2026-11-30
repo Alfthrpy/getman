@@ -1,17 +1,23 @@
 import { describe, expect, it } from "vitest";
 import {
   answerClasses,
+  baselineFor,
+  changeOf,
+  compareReports,
   dataSize,
   failureKeys,
   kindLabel,
   latency,
+  listingSetup,
   loadArgs,
   loadCommand,
+  missReason,
   newForm,
   optionsSummary,
   perSecond,
   phaseOf,
   serviceUse,
+  setupNotes,
   shownServices,
   toggleService,
   thresholdActual,
@@ -19,7 +25,7 @@ import {
   topStatuses,
   usersVary,
 } from "./load";
-import type { LoadPoint } from "./types";
+import type { LoadListing, LoadPoint, LoadReport, LoadShape } from "./types";
 
 const form = () => ({ ...newForm("local"), vus: "50", duration: "60", rampUp: "10", p95: "300" });
 
@@ -222,5 +228,97 @@ describe("what a test got back", () => {
     expect(usersVary([at(5), at(10)])).toBe(true);
     expect(usersVary([at(10), at(10)])).toBe(false);
     expect(usersVary([])).toBe(false);
+  });
+});
+
+describe("comparing tests", () => {
+  const MINUS = "\u2212";
+
+  it("says what a change means, and ignores a small one", () => {
+    expect(changeOf(100, 112, "lower")).toEqual({ text: "+12%", verdict: "worse" });
+    expect(changeOf(100, 80, "lower")).toEqual({ text: `${MINUS}20%`, verdict: "better" });
+    expect(changeOf(100, 120, "higher")).toEqual({ text: "+20%", verdict: "better" });
+    expect(changeOf(100, 103, "lower")).toEqual({ text: "+3%", verdict: "same" });
+    expect(changeOf(100, 100, "lower")).toEqual({ text: "no change", verdict: "same" });
+    expect(changeOf(10, 30, null)).toEqual({ text: "+200%", verdict: "same" });
+    expect(changeOf(0, 5, "lower")).toEqual({ text: "new", verdict: "worse" });
+    // A share is compared in points.
+    expect(changeOf(1, 5.5, "lower", "points")).toEqual({ text: "+4.5 pt", verdict: "worse" });
+    expect(changeOf(2, 2.2, "lower", "points").verdict).toBe("same");
+  });
+
+  const report = (rps: number, p95: number, error_rate: number, vus = 10) =>
+    ({
+      shape: { vus, duration_s: 30, ramp_up_s: 0, rate: null, cookies: true },
+      total: {
+        rps,
+        error_rate,
+        requests: 100,
+        latency: { p50: 10, p90: 20, p95, p99: 90, max: 200, mean: 15 },
+      },
+    }) as unknown as LoadReport;
+
+  it("lays two reports side by side", () => {
+    const rows = compareReports(report(100, 200, 1), report(120, 300, 1));
+    const by = Object.fromEntries(rows.map((r) => [r.name, r]));
+    expect(by.Throughput).toMatchObject({ from: "100/s", to: "120/s" });
+    expect(by.Throughput!.change.verdict).toBe("better");
+    expect(by.p95).toMatchObject({ from: "200 ms", to: "300 ms" });
+    expect(by.p95!.change).toEqual({ text: "+50%", verdict: "worse" });
+    expect(by.Failed!.change.verdict).toBe("same");
+  });
+
+  it("names what was set up differently", () => {
+    const a = report(1, 1, 0).shape as LoadShape;
+    const b = { ...a, vus: 50, rate: 200 } as LoadShape;
+    expect(setupNotes(a, a)).toEqual([]);
+    expect(setupNotes(a, b)).toEqual(["users 10 → 50", "rate none → 200/s"]);
+  });
+
+  const past = (extra: Partial<LoadListing>): LoadListing =>
+    ({
+      id: "x",
+      about: { workspace: "w", targets: ["shop"], environment: null, started: 1 },
+      vus: 40,
+      duration_s: 20,
+      ramp_up_s: 6,
+      rate: null,
+      passed: true,
+      stopped: null,
+      misses: [],
+      baseline: false,
+      label: "",
+      ...extra,
+    }) as LoadListing;
+
+  it("sums up a kept test and why it failed", () => {
+    expect(listingSetup(past({}))).toBe("40 users · 20 s · ramp-up 6 s");
+    expect(missReason(past({}))).toBeNull();
+    expect(missReason(past({ passed: false, stopped: "cancelled" }))).toBe("Stopped: cancelled");
+    expect(
+      missReason(
+        past({
+          passed: false,
+          misses: [
+            { threshold: "error_rate<1%", actual: 5.6, passed: false },
+            { threshold: "p95<300ms", actual: 400, passed: false },
+          ],
+        }),
+      ),
+    ).toBe("error_rate<1% was 5.6% and 1 more");
+    expect(missReason(past({ passed: false }))).toBe("A request failed");
+  });
+
+  it("finds the baseline of the same requests and environment", () => {
+    const list = [
+      past({ id: "a", baseline: true }),
+      past({ id: "b", baseline: true, about: { ...past({}).about, targets: ["cart"] } }),
+      past({ id: "c", baseline: true, about: { ...past({}).about, environment: "staging" } }),
+    ];
+    expect(baselineFor(list, ["shop"], null)?.id).toBe("a");
+    expect(baselineFor(list, ["cart"], null)?.id).toBe("b");
+    expect(baselineFor(list, ["shop"], "staging")?.id).toBe("c");
+    expect(baselineFor(list, ["shop"], null, "a")).toBeNull();
+    expect(baselineFor(list, ["nope"], null)).toBeNull();
   });
 });

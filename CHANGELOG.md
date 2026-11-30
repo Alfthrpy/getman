@@ -32,6 +32,9 @@ All notable changes to Getman are listed here. The format follows
 - A tab whose load test is running has a dot, **Start** in other tabs says
   where the running test is, closing that tab asks first, and a tab that
   was running when the page closed says the test was stopped.
+- Past load tests show how each was set up and why it failed, can be named,
+  compared two at a time, and one can be the baseline that later tests of
+  the same requests are put against. A baseline is not deleted to make room.
 
 ## [0.4.0] - 2026-11-15
 

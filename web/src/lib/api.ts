@@ -288,6 +288,8 @@ export const api = {
   loads: () => call<LoadListing[]>("GET", "/loads"),
   readLoad: (id: string) => post<StoredLoad>("/loads/read", { id }),
   deleteLoad: (id: string) => post("/loads/delete", { id }),
+  labelLoad: (id: string, label: string) => post("/loads/label", { id, label }),
+  baselineLoad: (id: string, baseline: boolean) => post("/loads/baseline", { id, baseline }),
 
   stackInspect: () => post<StackAnswer>("/stack/inspect"),
   stackSave: (settings: StackSettings) => post<StackAnswer>("/stack/config", settings),

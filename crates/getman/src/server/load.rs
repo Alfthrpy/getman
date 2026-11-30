@@ -58,6 +58,8 @@ pub(super) fn routes() -> Router<Arc<AppState>> {
         .route("/loads", get(list))
         .route("/loads/read", post(read))
         .route("/loads/delete", post(delete))
+        .route("/loads/label", post(label))
+        .route("/loads/baseline", post(baseline))
 }
 
 #[derive(Deserialize)]
@@ -278,6 +280,7 @@ async fn start(State(state): Shared, Json(arg): Json<LoadArg>) -> ApiResult<Resp
                     id: task_id,
                     about,
                     report,
+                    ..StoredLoad::default()
                 };
                 if let Err(e) = loads::save(task_state.workspace(), &stored) {
                     crate::style::warn(&format!("the load test could not be kept: {e}"));
@@ -325,6 +328,28 @@ async fn read(State(state): Shared, Json(arg): Json<Id>) -> ApiResult {
     let stored =
         loads::read(state.workspace(), &arg.id).map_err(|e| ApiError(StatusCode::NOT_FOUND, e))?;
     Ok(Json(json!(stored)))
+}
+
+#[derive(Deserialize)]
+struct Label {
+    id: String,
+    label: String,
+}
+
+async fn label(State(state): Shared, Json(arg): Json<Label>) -> ApiResult {
+    loads::set_label(state.workspace(), &arg.id, &arg.label).map_err(bad)?;
+    Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+struct Baseline {
+    id: String,
+    baseline: bool,
+}
+
+async fn baseline(State(state): Shared, Json(arg): Json<Baseline>) -> ApiResult {
+    loads::set_baseline(state.workspace(), &arg.id, arg.baseline).map_err(bad)?;
+    Ok(Json(json!({})))
 }
 
 async fn delete(State(state): Shared, Json(arg): Json<Id>) -> ApiResult {

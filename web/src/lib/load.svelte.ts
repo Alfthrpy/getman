@@ -6,7 +6,7 @@ import { loadArgs } from "./load";
 import { runTargets, planFor, refreshPlan } from "./plan";
 import { anyRunning } from "./stack";
 import { stack } from "./stack.svelte";
-import { confirmDialog, message, notify, ws, type LoadTab } from "./store.svelte";
+import { confirmDialog, message, notify, promptDialog, ws, type LoadTab } from "./store.svelte";
 import type { LoadEvent, LoadListing } from "./types";
 
 export const pastLoads = $state({ list: [] as LoadListing[], loaded: false });
@@ -229,7 +229,7 @@ export async function reopenLoad(tab: LoadTab, id: string): Promise<void> {
   }
 }
 
-/** Offers the shown test's report as a JSON file, as `--reporter json` writes it. */
+/** Offers the shown test's report as a JSON file: the `report` of what `--reporter json` writes. */
 export function saveReport(tab: LoadTab): void {
   if (!tab.report) return;
   const when = new Date(tab.reopened?.started ?? Date.now());
@@ -237,9 +237,57 @@ export function saveReport(tab: LoadTab): void {
   download(`getman-load-${stamp}.json`, `${JSON.stringify(tab.report, null, 2)}\n`);
 }
 
-export async function forgetLoad(id: string): Promise<void> {
+/** Asks for a name for a kept test, such as `before the cache`. */
+export function renameLoad(past: LoadListing): void {
+  promptDialog({
+    title: "Name this test",
+    label: "Name",
+    value: past.label,
+    confirm: "Save",
+    onSubmit: async (value) => {
+      try {
+        await api.labelLoad(past.id, value);
+        await refreshLoads();
+      } catch (error) {
+        notify(message(error), "error");
+      }
+    },
+  });
+}
+
+/** Makes a kept test the one others are compared with, or stops it being so. */
+export async function toggleBaseline(past: LoadListing): Promise<void> {
+  try {
+    await api.baselineLoad(past.id, !past.baseline);
+    await refreshLoads();
+  } catch (error) {
+    notify(message(error), "error");
+  }
+}
+
+/** Ticks or unticks a kept test for comparing; two at most, the newest ticks kept. */
+export function pickLoad(tab: LoadTab, id: string): void {
+  tab.picked = tab.picked.includes(id)
+    ? tab.picked.filter((p) => p !== id)
+    : [...tab.picked, id].slice(-2);
+}
+
+/** Puts two kept tests side by side, the baseline or else the earlier one first. */
+export async function compareLoads(tab: LoadTab, ids: string[]): Promise<void> {
+  if (ids.length !== 2) return;
+  try {
+    const [a, b] = await Promise.all(ids.map((id) => api.readLoad(id)));
+    const earlier = a!.baseline || (!b!.baseline && a!.about.started <= b!.about.started);
+    tab.comparing = earlier ? { from: a!, to: b! } : { from: b!, to: a! };
+  } catch (error) {
+    notify(message(error), "error");
+  }
+}
+
+export async function forgetLoad(tab: LoadTab, id: string): Promise<void> {
   try {
     await api.deleteLoad(id);
+    tab.picked = tab.picked.filter((p) => p !== id);
     await refreshLoads();
   } catch (error) {
     notify(message(error), "error");

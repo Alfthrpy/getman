@@ -38,6 +38,7 @@ import type {
   LoadPoint,
   LoadPlan,
   LoadReport,
+  StoredLoad,
   LoadRequestStats,
   LoadShape,
   LoadTotals,
@@ -413,6 +414,10 @@ export interface LoadTab {
   /** What one pass of the requests came back with, if it was tried. */
   tried: LoadReport | null;
   trying: boolean;
+  /** The kept tests ticked in Past tests, to compare. */
+  picked: string[];
+  /** The two kept tests being compared, the earlier first. */
+  comparing: { from: StoredLoad; to: StoredLoad } | null;
 }
 
 export type Tab = RequestTab | FolderTab | EnvironmentsTab | RunnerTab | StackTab | LoadTab;
@@ -1046,6 +1051,8 @@ function loadTab(target: string, form?: Partial<LoadForm>): LoadTab {
     preflightError: "",
     tried: null,
     trying: false,
+    picked: [],
+    comparing: null,
   };
 }
 

@@ -2,7 +2,7 @@
 // figures read, and the same test as a command.
 
 import type { LoadArgs } from "./api";
-import type { LoadFailure, LoadPoint } from "./types";
+import type { LoadFailure, LoadListing, LoadPoint, LoadReport, LoadShape } from "./types";
 
 /** The form's fields, as typed. */
 export interface LoadForm {
@@ -311,4 +311,142 @@ export function dataSize(bytes: number): string {
 export function usersVary(series: LoadPoint[]): boolean {
   const users = series.map((p) => p.vus);
   return users.length > 1 && Math.max(...users) !== Math.min(...users);
+}
+
+/** What a change in a figure means for the service. */
+export type Verdict = "better" | "worse" | "same";
+
+export interface Change {
+  /** The change in words: `+12%`, `−3%`, `+4.1 pt`. */
+  text: string;
+  verdict: Verdict;
+}
+
+const MINUS = "−";
+
+/**
+ * How `to` differs from `from`, for a figure that is better `lower` or
+ * `higher`, or (with `null`) neither. A shift under 5 % counts as none.
+ * A share in percent is compared in points instead.
+ */
+export function changeOf(
+  from: number,
+  to: number,
+  better: "lower" | "higher" | null,
+  unit: "ratio" | "points" = "ratio",
+): Change {
+  const sign = (n: number) => (n > 0 ? "+" : MINUS);
+  let text: string;
+  let small: boolean;
+  if (unit === "points") {
+    const delta = to - from;
+    small = Math.abs(delta) < 0.5;
+    text =
+      Math.abs(delta) < 0.05
+        ? "no change"
+        : `${sign(delta)}${Math.abs(Math.round(delta * 10) / 10)} pt`;
+  } else if (from === 0) {
+    small = to === 0;
+    text = to === 0 ? "no change" : "new";
+  } else {
+    const ratio = (to - from) / from;
+    small = Math.abs(ratio) < 0.05;
+    text =
+      Math.abs(ratio) < 0.005 ? "no change" : `${sign(ratio)}${Math.round(Math.abs(ratio) * 100)}%`;
+  }
+  if (small || better === null) return { text, verdict: "same" };
+  const rose = to > from;
+  return { text, verdict: rose === (better === "higher") ? "better" : "worse" };
+}
+
+export interface CompareRow {
+  name: string;
+  from: string;
+  to: string;
+  change: Change;
+}
+
+/** The figures of two tests side by side, with how the second differs. */
+export function compareReports(from: LoadReport, to: LoadReport): CompareRow[] {
+  const a = from.total;
+  const b = to.total;
+  const row = (
+    name: string,
+    x: number,
+    y: number,
+    show: (n: number) => string,
+    better: "lower" | "higher" | null,
+    unit: "ratio" | "points" = "ratio",
+  ): CompareRow => ({ name, from: show(x), to: show(y), change: changeOf(x, y, better, unit) });
+  return [
+    row("Throughput", a.rps, b.rps, (n) => `${perSecond(n)}/s`, "higher"),
+    row("p50", a.latency.p50, b.latency.p50, latency, "lower"),
+    row("p95", a.latency.p95, b.latency.p95, latency, "lower"),
+    row("p99", a.latency.p99, b.latency.p99, latency, "lower"),
+    row("Slowest", a.latency.max, b.latency.max, latency, "lower"),
+    row(
+      "Failed",
+      a.error_rate,
+      b.error_rate,
+      (n) => `${Math.round(n * 100) / 100}%`,
+      "lower",
+      "points",
+    ),
+    row("Requests", a.requests, b.requests, count, null),
+  ];
+}
+
+/** What differs in how two tests were set up, one note for each setting. */
+export function setupNotes(from: LoadShape, to: LoadShape): string[] {
+  const notes: string[] = [];
+  const note = (name: string, x: string, y: string) => {
+    if (x !== y) notes.push(`${name} ${x} → ${y}`);
+  };
+  note("users", String(from.vus), String(to.vus));
+  note("duration", `${from.duration_s ?? "–"} s`, `${to.duration_s ?? "–"} s`);
+  note("ramp-up", `${from.ramp_up_s} s`, `${to.ramp_up_s} s`);
+  note("rate", from.rate ? `${from.rate}/s` : "none", to.rate ? `${to.rate}/s` : "none");
+  note("cookies", from.cookies ? "on" : "off", to.cookies ? "on" : "off");
+  return notes;
+}
+
+/** A kept test's setup in a few words: `40 users · 20 s · ramp-up 6 s`. */
+export function listingSetup(past: LoadListing): string {
+  return [
+    `${past.vus} users`,
+    past.duration_s ? `${Math.round(past.duration_s * 10) / 10} s` : "",
+    past.ramp_up_s > 0 ? `ramp-up ${past.ramp_up_s} s` : "",
+    past.rate ? `${past.rate}/s` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** Why a kept test did not pass, in a few words; null when it did. */
+export function missReason(past: LoadListing): string | null {
+  if (past.passed) return null;
+  if (past.stopped) return `Stopped: ${past.stopped}`;
+  const [first, ...rest] = past.misses;
+  if (!first) return "A request failed";
+  const more = rest.length ? ` and ${rest.length} more` : "";
+  return `${first.threshold} was ${thresholdActual(first.threshold, first.actual)}${more}`;
+}
+
+/** The baseline a test is compared with: of the same requests and environment. */
+export function baselineFor(
+  list: LoadListing[],
+  targets: string[],
+  environment: string | null,
+  exclude = "",
+): LoadListing | null {
+  const same = (a: string[], b: string[]) => a.length === b.length && a.every((t, i) => t === b[i]);
+  return (
+    list.find(
+      (past) =>
+        past.baseline &&
+        past.id !== exclude &&
+        same(past.about.targets, targets) &&
+        (past.about.environment ?? null) === environment,
+    ) ?? null
+  );
 }

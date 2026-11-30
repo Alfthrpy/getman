@@ -988,10 +988,23 @@ export interface LoadListing {
   p95: number;
   error_rate: number;
   passed: boolean;
+  /** A name the person gave it. */
+  label: string;
+  /** Whether it is what other tests of the same requests are compared with. */
+  baseline: boolean;
+  duration_s: number | null;
+  ramp_up_s: number;
+  rate: number | null;
+  /** Why it ended early, if it did. */
+  stopped: string | null;
+  /** The thresholds it missed. */
+  misses: { threshold: string; actual: number | null; passed: boolean }[];
 }
 
 export interface StoredLoad {
   id: string;
   about: RunAbout;
   report: LoadReport;
+  label?: string;
+  baseline?: boolean;
 }

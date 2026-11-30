@@ -136,6 +136,7 @@ pub(crate) async fn load(args: LoadArgs) -> Outcome {
             id: getman_core::dynamic::uuid_v4(),
             about: about.clone(),
             report: report.clone(),
+            ..StoredLoad::default()
         }
         .without_bodies();
         let text = serde_json::to_string_pretty(&stored).map_err(|e| e.to_string())?;
@@ -159,6 +160,7 @@ pub(crate) async fn load(args: LoadArgs) -> Outcome {
             id: getman_core::dynamic::uuid_v4(),
             about,
             report,
+            ..StoredLoad::default()
         };
         match loads::save(&workspace, &stored) {
             Ok(()) => {

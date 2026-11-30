@@ -369,7 +369,7 @@ test sekaligus. Hasilnya dibagi jadi enam prioritas. Tiap prioritas satu commit.
 | 1 | Fail-fast (berhenti otomatis saat tidak ada request yang berhasil, dan `--abort-on` dengan batas yang bisa diatur), preflight (peringatan dan host sebelum Start, "Coba 1 iterasi") | 2, 3 | Selesai |
 | 2 | Grafik user, sebaran status, byte, iterasi, koneksi, iterasi terlewat; unduh laporan JSON dari UI | 7 | Selesai |
 | 3 | Penanda running di tab, Start dinonaktifkan dengan tautan ke test yang berjalan, petunjuk setelah reload | 5, 8 | Selesai |
-| 4 | Compare dua test, baseline, label, alasan gagal dan setelan di Past tests | 4 | Belum |
+| 4 | Compare dua test, baseline, label, alasan gagal dan setelan di Past tests | 4 | Selesai |
 | 5 | Tahapan (`stages`): step, spike, ramp-down; pencarian titik patah | 1 | Belum |
 | 6 | Profil load di file workspace; test tetap berjalan di server saat tab ditutup dan bisa disambung lagi | 5, 6 | Belum |
 

@@ -4,9 +4,12 @@
   import { copyText } from "../lib/clipboard";
   import { ago, methodClass } from "../lib/format";
   import {
+    baselineFor,
     count,
     latency,
+    listingSetup,
     loadCommand,
+    missReason,
     optionsSummary,
     perSecond,
     serviceUse,
@@ -15,15 +18,19 @@
     type ServiceUse,
   } from "../lib/load";
   import {
+    compareLoads,
     forgetLoad,
     loadTargets,
     pastLoads,
+    pickLoad,
     refreshLoads,
     refreshPreflight,
+    renameLoad,
     reopenLoad,
     saveReport,
     startLoad,
     stopLoad,
+    toggleBaseline,
     tryLoad,
   } from "../lib/load.svelte";
   import { planFor, refreshPlan } from "../lib/plan";
@@ -33,6 +40,7 @@
   import { findNode, selectTab, tabs, tabTitle, ws, type LoadTab } from "../lib/store.svelte";
   import Icon from "./Icon.svelte";
   import LoadChart from "./LoadChart.svelte";
+  import LoadCompare from "./LoadCompare.svelte";
   import LoadErrors from "./LoadErrors.svelte";
   import LoadResponses from "./LoadResponses.svelte";
   import LoadServices from "./LoadServices.svelte";
@@ -70,6 +78,16 @@
   const blocker = $derived(
     tabs.list.find((t) => t.kind === "load" && t.running && t.id !== tab.id),
   );
+
+  /** The baseline of the same requests and environment, to put this test against. */
+  const baseline = $derived.by(() => {
+    if (!tab.report || tab.running) return null;
+    const targets = tab.reopened ? tab.reopened.targets : loadTargets(tab);
+    const environment = tab.reopened
+      ? tab.reopened.environment
+      : (ws.environments.find((e) => e.id === tab.form.environment)?.name ?? null);
+    return baselineFor(pastLoads.list, targets, environment, tab.shown);
+  });
 
   const title = $derived(tab.target === "" ? ws.name : (findNode(tab.target)?.name ?? tab.target));
   const ticked = $derived(tab.plan.filter((item) => item.include).length);
@@ -367,7 +385,16 @@
   />
 
   {#if tab.total || tab.running}
-    <LoadSummary {tab} />
+    <LoadSummary
+      {tab}
+      {baseline}
+      onCompare={tab.shown && baseline
+        ? () => {
+            tab.view = "past";
+            void compareLoads(tab, [baseline.id, tab.shown]);
+          }
+        : undefined}
+    />
   {/if}
 
   <div class="tabs-row">
@@ -777,6 +804,13 @@
     {/each}
   {:else}
     <section class="past" aria-label="Past tests">
+      {#if tab.comparing}
+        <LoadCompare
+          from={tab.comparing.from}
+          to={tab.comparing.to}
+          onClose={() => (tab.comparing = null)}
+        />
+      {/if}
       {#if pastLoads.list.length === 0}
         <p class="none muted">
           {pastLoads.loaded
@@ -784,9 +818,29 @@
             : "Loading…"}
         </p>
       {:else}
+        {#if tab.picked.length}
+          <div class="picked">
+            <span>{tab.picked.length} of 2 ticked to compare</span>
+            <span class="spacer"></span>
+            <button class="btn quiet" onclick={() => (tab.picked = [])}>Clear</button>
+            <button
+              class="btn"
+              disabled={tab.picked.length !== 2}
+              onclick={() => void compareLoads(tab, tab.picked)}>Compare</button
+            >
+          </div>
+        {/if}
         <ol>
           {#each pastLoads.list as past (past.id)}
+            {@const reason = missReason(past)}
             <li class:current={tab.shown === past.id}>
+              <input
+                type="checkbox"
+                class="check"
+                aria-label="Tick to compare"
+                checked={tab.picked.includes(past.id)}
+                onchange={() => pickLoad(tab, past.id)}
+              />
               <button
                 class="past-line"
                 onclick={() => void reopenLoad(tab, past.id)}
@@ -799,14 +853,18 @@
                   aria-label={past.passed ? "passed" : "failed"}
                   ><Icon name={past.passed ? "check" : "close"} size={16} /></span
                 >
-                <span class="name"
-                  >{runWhat(past.about, ws.name)}
-                  <span class="muted"
-                    >{past.about.environment ?? ""} · {past.vus} users · {Math.round(
-                      past.elapsed_s,
-                    )} s</span
-                  ></span
-                >
+                <span class="name">
+                  <span class="title">
+                    {past.label || runWhat(past.about, ws.name)}
+                    {#if past.baseline}<span class="tag">Baseline</span>{/if}
+                  </span>
+                  <span class="muted">
+                    {past.label ? `${runWhat(past.about, ws.name)} · ` : ""}{past.about.environment
+                      ? `${past.about.environment} · `
+                      : ""}{listingSetup(past)}
+                  </span>
+                  {#if reason}<span class="why">{reason}</span>{/if}
+                </span>
                 <span class="num">{perSecond(past.rps)}/s</span>
                 <span class="num">p95 {latency(past.p95)}</span>
                 <span class="num" class:bad={past.error_rate > 0}>{past.error_rate}%</span>
@@ -816,9 +874,29 @@
               </button>
               <button
                 class="icon-btn"
+                class:on={past.baseline}
+                aria-label={past.baseline ? "Stop using as the baseline" : "Use as the baseline"}
+                aria-pressed={past.baseline}
+                title={past.baseline
+                  ? "Stop using as the baseline"
+                  : "Use as the baseline: later tests are compared with it"}
+                onclick={() => void toggleBaseline(past)}
+              >
+                <Icon name="bookmark" />
+              </button>
+              <button
+                class="icon-btn"
+                aria-label="Name this test"
+                title="Name this test"
+                onclick={() => renameLoad(past)}
+              >
+                <Icon name="pencil" />
+              </button>
+              <button
+                class="icon-btn"
                 aria-label="Forget this test"
                 title="Forget"
-                onclick={() => void forgetLoad(past.id)}
+                onclick={() => void forgetLoad(tab, past.id)}
               >
                 <Icon name="trash" />
               </button>
@@ -1403,6 +1481,25 @@
     background: var(--secondary-container);
   }
 
+  .picked {
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    min-height: 44px;
+    padding: 0 var(--s3) 0 var(--s4);
+    background: var(--secondary-container);
+    color: var(--on-secondary-container);
+  }
+
+  .spacer {
+    flex: 1;
+  }
+
+  .past li > .check {
+    flex: none;
+    margin-left: var(--s4);
+  }
+
   .past-line {
     display: grid;
     grid-template-columns: 16px minmax(0, 1fr) auto 100px 56px 90px;
@@ -1428,9 +1525,37 @@
   }
 
   .past-line .name {
+    display: grid;
+    min-width: 0;
+  }
+
+  .past-line .name > * {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .past-line .title {
+    font-weight: 500;
+  }
+
+  .past-line .why {
+    color: var(--error);
+    font-size: var(--fs-meta);
+  }
+
+  .tag {
+    margin-left: var(--s1);
+    padding: 1px var(--s2);
+    border-radius: var(--r-sm);
+    background: var(--secondary-container);
+    color: var(--on-secondary-container);
+    font-size: 11px;
+    font-weight: 400;
+  }
+
+  .past :global(.icon-btn.on) {
+    color: var(--primary);
   }
 
   .mark {

@@ -3,6 +3,7 @@
   // along it is and the figures so far; when it ends the same card holds the
   // verdict, with the reason in words, since a red band alone says nothing.
   import {
+    changeOf,
     count,
     latency,
     perSecond,
@@ -11,9 +12,18 @@
     thresholdMetric,
   } from "../lib/load";
   import type { LoadTab } from "../lib/store.svelte";
+  import type { LoadListing } from "../lib/types";
+  import { ago } from "../lib/format";
   import Icon from "./Icon.svelte";
 
-  let { tab }: { tab: LoadTab } = $props();
+  interface Props {
+    tab: LoadTab;
+    /** The kept test this one is compared with, if there is one. */
+    baseline?: LoadListing | null;
+    onCompare?: () => void;
+  }
+
+  let { tab, baseline = null, onCompare }: Props = $props();
 
   const report = $derived(tab.running ? null : tab.report);
   const total = $derived(tab.total);
@@ -53,6 +63,20 @@
       : `${took} · every threshold met`;
   });
 
+  /** How this test came out against the baseline, figure by figure. */
+  const against = $derived(
+    report && baseline
+      ? [
+          { name: "p95", ...changeOf(baseline.p95, report.total.latency.p95, "lower") },
+          { name: "throughput", ...changeOf(baseline.rps, report.total.rps, "higher") },
+          {
+            name: "failed",
+            ...changeOf(baseline.error_rate, report.total.error_rate, "lower", "points"),
+          },
+        ]
+      : [],
+  );
+
   const percent = (n: number) => `${Math.round(n * 100) / 100}%`;
 </script>
 
@@ -66,6 +90,20 @@
       <p class="sub num">{sub}</p>
     </div>
   </div>
+
+  {#if baseline && against.length}
+    <p class="against">
+      <span class="muted"
+        >Against the baseline{baseline.label ? ` “${baseline.label}”` : ""}, {ago(
+          baseline.about.started,
+        )}:</span
+      >
+      {#each against as item (item.name)}
+        <span class="delta {item.verdict}">{item.name} <strong>{item.text}</strong></span>
+      {/each}
+      {#if onCompare}<button class="btn quiet" onclick={onCompare}>Compare</button>{/if}
+    </p>
+  {/if}
 
   {#if tab.running && planned}
     <div
@@ -196,6 +234,26 @@
 
   .sub {
     margin: 2px 0 0;
+    color: var(--on-surface-variant);
+  }
+
+  .against {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s1) var(--s4);
+    margin: 0;
+  }
+
+  .delta.better strong {
+    color: var(--ok);
+  }
+
+  .delta.worse strong {
+    color: var(--error);
+  }
+
+  .delta.same strong {
     color: var(--on-surface-variant);
   }
 
