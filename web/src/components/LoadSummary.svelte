@@ -1,7 +1,6 @@
 <script lang="ts">
-  // The head of a load test's results. While the test runs it is the live
-  // view: the traffic as it flows, the three figures that matter moving,
-  // and how far along it is. When it ends the same card turns into the
+  // The head of a load test's results. While the test runs it shows how far
+  // along it is and the figures so far; when it ends the same card holds the
   // verdict, with the reason in words, since a red band alone says nothing.
   import {
     count,
@@ -12,9 +11,7 @@
     thresholdMetric,
   } from "../lib/load";
   import type { LoadTab } from "../lib/store.svelte";
-  import Counter from "./Counter.svelte";
   import Icon from "./Icon.svelte";
-  import LoadStream from "./LoadStream.svelte";
 
   let { tab }: { tab: LoadTab } = $props();
 
@@ -29,9 +26,10 @@
     !report ? "Running" : report.stopped ? "Stopped" : report.passed ? "Passed" : "Failed",
   );
 
-  const RING = 2 * Math.PI * 20;
   const results = $derived(report?.thresholds ?? []);
   const missed = $derived(results.filter((t) => !t.passed));
+  /** The thresholds missed first, since they are why the test failed. */
+  const ordered = $derived([...missed, ...results.filter((t) => t.passed)]);
   /** Whether a threshold on this metric was missed. */
   const missing = (metric: string) => missed.some((t) => thresholdMetric(t.threshold) === metric);
 
@@ -39,7 +37,8 @@
     if (!report) {
       if (!total) return "Starting the users…";
       const phase = phaseOf(elapsed, tab.shape?.ramp_up_s ?? 0, planned);
-      return `${phase} · ${last?.vus ?? 0} of ${tab.shape?.vus ?? "?"} users busy`;
+      const left = planned ? ` · ${Math.max(0, Math.ceil(planned - elapsed))} s left` : "";
+      return `${phase} · ${last?.vus ?? 0} of ${tab.shape?.vus ?? "?"} users busy${left}`;
     }
     const took = `${Math.round(report.elapsed_s * 10) / 10} s · ${report.shape.vus} users${
       report.shape.rate ? ` · ${report.shape.rate}/s` : ""
@@ -51,73 +50,36 @@
       : `${took} · every threshold met`;
   });
 
-  const share = $derived(last && last.requests > 0 ? last.failed / last.requests : 0);
   const percent = (n: number) => `${Math.round(n * 100) / 100}%`;
-  const rate = (n: number) => `${perSecond(n)}/s`;
-  const whole = (n: number) => count(Math.round(n));
 </script>
 
 <section class="hero {tone}" aria-label="Results">
   <div class="head">
-    {#key verdict}
-      <div class="badge" aria-hidden="true">
-        {#if tab.running}
-          <svg viewBox="0 0 48 48" class="ring" class:open={planned === null}>
-            <circle cx="24" cy="24" r="20" class="track" />
-            <circle
-              cx="24"
-              cy="24"
-              r="20"
-              class="fill"
-              stroke-dasharray={RING}
-              stroke-dashoffset={planned === null ? RING * 0.72 : RING * (1 - done)}
-            />
-          </svg>
-          <span class="pulse"></span>
-        {:else}
-          <Icon name={report?.passed ? "check" : "close"} size={24} />
-        {/if}
-      </div>
-    {/key}
+    <div class="badge" aria-hidden="true">
+      <Icon name={!report ? "clock" : report.passed ? "check" : "close"} size={22} />
+    </div>
     <div class="words">
       <h3 aria-live="polite">{verdict}</h3>
       <p class="sub num">{sub}</p>
     </div>
-    {#if tab.running && planned}
-      <div class="left num" aria-label="Time left">
-        <strong
-          ><Counter
-            value={Math.max(0, planned - elapsed)}
-            format={(n) => String(Math.ceil(n))}
-          /></strong
-        >
-        s left
-      </div>
-    {/if}
   </div>
 
-  {#if tab.running}
+  {#if tab.running && planned}
     <div
-      class="stream"
+      class="progress"
       role="progressbar"
       aria-label="Time passed"
       aria-valuemin="0"
-      aria-valuemax={planned ?? undefined}
-      aria-valuenow={planned ? Math.min(Math.round(elapsed), planned) : undefined}
-    >
-      <LoadStream
-        rps={last?.rps ?? 0}
-        {share}
-        latency={last?.latency.p50 ?? 100}
-        vus={last?.vus ?? 1}
-      />
-    </div>
+      aria-valuemax={planned}
+      aria-valuenow={Math.min(Math.round(elapsed), planned)}
+      style:--done="{done * 100}%"
+    ></div>
   {/if}
 
-  {#if results.length}
+  {#if ordered.length}
     <ul class="thresholds" aria-label="Thresholds">
-      {#each [...missed, ...results.filter((t) => t.passed)] as threshold, i (threshold.threshold)}
-        <li class:bad={!threshold.passed} style:--i={i}>
+      {#each ordered as threshold (threshold.threshold)}
+        <li class:bad={!threshold.passed}>
           <Icon name={threshold.passed ? "check" : "close"} size={16} />
           <span class="mono">{threshold.threshold}</span>
           <span class="reached num"
@@ -132,23 +94,19 @@
 
   <div class="figures">
     <dl class="main">
-      <div style:--i="0">
+      <div>
         <dt>Throughput</dt>
-        <dd class:bad={missing("rps")}>
-          {#if total}<Counter value={total.rps} format={rate} />{:else}–{/if}
-        </dd>
+        <dd class:bad={missing("rps")}>{total ? `${perSecond(total.rps)}/s` : "–"}</dd>
       </div>
-      <div style:--i="1">
+      <div>
         <dt>p95 latency</dt>
-        <dd class:bad={missing("p95")}>
-          {#if total}<Counter value={total.latency.p95} format={latency} />{:else}–{/if}
-        </dd>
+        <dd class:bad={missing("p95")}>{total ? latency(total.latency.p95) : "–"}</dd>
       </div>
-      <div style:--i="2">
+      <div>
         <dt>Failed</dt>
         <dd class:bad={(total?.failed ?? 0) > 0 || missing("error_rate")}>
           {#if total}
-            <Counter value={total.error_rate} format={percent} />
+            {percent(total.error_rate)}
             {#if total.failed}<span class="share num">{count(total.failed)} requests</span>{/if}
           {:else}
             –
@@ -160,16 +118,12 @@
     <dl class="more">
       <div>
         <dt>Requests</dt>
-        <dd>
-          {#if total}<Counter value={total.requests} format={whole} />{:else}–{/if}
-        </dd>
+        <dd>{total ? count(total.requests) : "–"}</dd>
       </div>
       {#each ["p50", "p99", "max"] as const as metric (metric)}
         <div>
           <dt>{metric === "max" ? "Slowest" : metric}</dt>
-          <dd class:bad={missing(metric)}>
-            {#if total}<Counter value={total.latency[metric]} format={latency} />{:else}–{/if}
-          </dd>
+          <dd class:bad={missing(metric)}>{total ? latency(total.latency[metric]) : "–"}</dd>
         </div>
       {/each}
     </dl>
@@ -189,7 +143,6 @@
     border-radius: var(--r-md);
     background: color-mix(in srgb, var(--tone) 7%, var(--surface-container-low));
     transition: background-color var(--dur-long) var(--ease);
-    animation: rise var(--dur-long) var(--ease-out) both;
   }
 
   .hero.ok {
@@ -206,60 +159,28 @@
     gap: var(--s3);
   }
 
-  /* The ring fills as the test goes; at the end it turns to the verdict. */
   .badge {
-    position: relative;
     display: grid;
     flex: none;
     place-items: center;
-    width: 48px;
-    height: 48px;
+    width: 40px;
+    height: 40px;
     border-radius: 50%;
-    color: var(--on-primary);
-    animation: pop var(--dur-long) var(--ease-out) both;
+    background: var(--primary-container);
+    color: var(--on-primary-container);
+    transition:
+      background-color var(--dur-long) var(--ease),
+      color var(--dur-long) var(--ease);
   }
 
   .ok .badge,
   .bad .badge {
     background: var(--tone);
-  }
-
-  .ring {
-    position: absolute;
-    inset: 0;
-    transform: rotate(-90deg);
-  }
-
-  .ring circle {
-    fill: none;
-    stroke-width: 4;
-  }
-
-  .ring .track {
-    stroke: color-mix(in srgb, var(--tone) 18%, transparent);
-  }
-
-  .ring .fill {
-    stroke: var(--tone);
-    stroke-linecap: round;
-    transition: stroke-dashoffset 1s linear;
-  }
-
-  .ring.open {
-    animation: turn 1.4s linear infinite;
-  }
-
-  .pulse {
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    background: var(--tone);
-    animation: breathe 1.6s var(--ease) infinite;
+    color: var(--on-primary);
   }
 
   .words {
     min-width: 0;
-    flex: 1;
   }
 
   h3 {
@@ -275,22 +196,22 @@
     color: var(--on-surface-variant);
   }
 
-  .left {
-    flex: none;
-    color: var(--on-surface-variant);
-    text-align: right;
+  /* Material's linear progress indicator, as far along as the test. */
+  .progress {
+    height: 4px;
+    overflow: hidden;
+    border-radius: var(--r-full);
+    background: var(--primary-container);
   }
 
-  .left strong {
-    color: var(--on-surface);
-    font-size: var(--fs-title-large);
-    font-weight: 500;
-  }
-
-  .stream {
-    margin: 0 calc(var(--s2) * -1);
-    border-radius: var(--r-sm);
-    background: color-mix(in srgb, var(--surface) 55%, transparent);
+  .progress::after {
+    content: "";
+    display: block;
+    width: var(--done);
+    height: 100%;
+    border-radius: var(--r-full);
+    background: var(--primary);
+    transition: width 1s linear;
   }
 
   .thresholds {
@@ -310,8 +231,6 @@
     padding: 0 var(--s3) 0 var(--s2);
     border-radius: var(--r-sm);
     background: var(--surface);
-    animation: rise var(--dur-medium) var(--ease-out) both;
-    animation-delay: calc(var(--i, 0) * 60ms);
   }
 
   .thresholds li :global(.icon) {
@@ -341,6 +260,27 @@
     font-weight: 600;
   }
 
+  .figures {
+    display: grid;
+    gap: var(--s3);
+  }
+
+  /* Wide enough, the quiet figures stand beside the three that count. */
+  @container (min-width: 760px) {
+    .figures {
+      grid-template-columns: auto 1fr;
+      align-items: end;
+      gap: var(--s6);
+    }
+
+    .more {
+      justify-content: flex-end;
+      padding: 0 0 4px var(--s6);
+      border-top: 0;
+      border-left: 1px solid var(--divider);
+    }
+  }
+
   dl {
     display: flex;
     flex-wrap: wrap;
@@ -350,8 +290,6 @@
   dl div {
     display: grid;
     gap: 2px;
-    animation: rise var(--dur-medium) var(--ease-out) both;
-    animation-delay: calc(var(--i, 0) * 70ms);
   }
 
   dt {
@@ -376,10 +314,10 @@
   }
 
   .main dd {
+    min-width: 5ch;
     font-size: 28px;
     font-weight: 500;
     line-height: 1.15;
-    min-width: 5ch;
   }
 
   .share {
@@ -399,56 +337,5 @@
   .more dd {
     font-size: var(--fs-title);
     font-weight: 500;
-  }
-
-  .figures {
-    display: grid;
-    gap: var(--s3);
-  }
-
-  /* Wide enough, the quiet figures stand beside the three that count. */
-  @container (min-width: 760px) {
-    .figures {
-      grid-template-columns: auto 1fr;
-      align-items: end;
-      gap: var(--s6);
-    }
-
-    .more {
-      justify-content: flex-end;
-      padding: 0 0 4px var(--s6);
-      border-top: 0;
-      border-left: 1px solid var(--divider);
-    }
-  }
-
-  @keyframes rise {
-    from {
-      opacity: 0;
-      transform: translateY(8px);
-    }
-  }
-
-  @keyframes pop {
-    0% {
-      opacity: 0;
-      transform: scale(0.5);
-    }
-    60% {
-      transform: scale(1.12);
-    }
-  }
-
-  @keyframes breathe {
-    50% {
-      opacity: 0.35;
-      transform: scale(0.7);
-    }
-  }
-
-  @keyframes turn {
-    to {
-      transform: rotate(270deg);
-    }
   }
 </style>

@@ -25,7 +25,7 @@
     height?: number;
     /** The index the pointer or the keyboard is on, or -1. */
     cursor: number;
-    /** Whether the test is still running: the newest point beats. */
+    /** Whether the test is still running: the newest point is marked. */
     live?: boolean;
     /** Tint the ground under the main line; for the chart that matters most. */
     area?: boolean;
@@ -196,8 +196,7 @@
       {/each}
       {#if live && newest >= 0}
         {@const at = lead[newest] ?? 0}
-        <circle cx={x(newest)} cy={y(at)} r="4" class="beat" />
-        <circle cx={x(newest)} cy={y(at)} r="4" class="ripple" />
+        <circle cx={x(newest)} cy={y(at)} r="3.5" class="beat" />
       {/if}
       {#if shown >= 0}
         <line x1={x(shown)} x2={x(shown)} y1={TOP} y2={height - BOTTOM} class="cursor" />
@@ -361,26 +360,6 @@
   .beat {
     fill: var(--primary);
     stroke: none;
-  }
-
-  .ripple {
-    fill: none;
-    stroke: var(--primary);
-    stroke-width: 1.5;
-    transform-box: fill-box;
-    transform-origin: center;
-    animation: ripple 1.6s var(--ease-out) infinite;
-  }
-
-  @keyframes ripple {
-    from {
-      opacity: 0.7;
-      transform: scale(1);
-    }
-    to {
-      opacity: 0;
-      transform: scale(3.2);
-    }
   }
 
   .grid {

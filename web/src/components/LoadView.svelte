@@ -31,7 +31,6 @@
   import LoadChart from "./LoadChart.svelte";
   import LoadErrors from "./LoadErrors.svelte";
   import LoadServices from "./LoadServices.svelte";
-  import LoadStream from "./LoadStream.svelte";
   import LoadSummary from "./LoadSummary.svelte";
   import RequestPlan from "./RequestPlan.svelte";
 
@@ -422,8 +421,8 @@
             >
           </div>
           <ul>
-            {#each services as service, i (service.name)}
-              <li style:--i={i}>
+            {#each services as service (service.name)}
+              <li>
                 <span class="sname">
                   {service.name}
                   {#if service.killed}<span class="bad">killed: out of memory</span>{/if}
@@ -516,9 +515,6 @@
       {/if}
     {:else}
       <div class="ready">
-        <div class="stage">
-          <LoadStream ambient rps={0} share={0} latency={90} vus={Number(tab.form.vus) || 1} />
-        </div>
         <h2>Ready when you are</h2>
         <p>
           Many users send the ticked requests at once, with their checks and captures. Scripts do
@@ -965,22 +961,6 @@
     padding: var(--s3) var(--s4) var(--s2);
     border-radius: var(--r-md);
     background: var(--surface-container-low);
-    animation: rise var(--dur-long) var(--ease-out) both;
-  }
-
-  .cell:nth-child(2) {
-    animation-delay: 70ms;
-  }
-
-  .cell:nth-child(3) {
-    animation-delay: 140ms;
-  }
-
-  @keyframes rise {
-    from {
-      opacity: 0;
-      transform: translateY(8px);
-    }
   }
 
   .cell.wide {
@@ -1021,7 +1001,6 @@
     overflow: hidden;
     border-radius: var(--r-md);
     background: var(--surface-container-low);
-    animation: rise var(--dur-long) var(--ease-out) both;
   }
 
   .errors :global(li:last-child),
@@ -1060,8 +1039,6 @@
     padding: var(--s3);
     border-radius: var(--r-sm);
     background: var(--surface);
-    animation: rise var(--dur-medium) var(--ease-out) both;
-    animation-delay: calc(var(--i, 0) * 60ms);
   }
 
   .sname {
@@ -1170,7 +1147,7 @@
     padding: var(--s4);
   }
 
-  /* Before a test: the lanes idle, and the same test as a command. */
+  /* Before a test: what it does, and the same test as a command. */
   .ready {
     display: grid;
     justify-items: start;
@@ -1200,13 +1177,6 @@
     color: var(--on-surface);
     overflow-wrap: anywhere;
     white-space: pre-wrap;
-  }
-
-  .stage {
-    width: 100%;
-    border-radius: var(--r-md);
-    background: var(--surface-container-low);
-    opacity: 0.8;
   }
 
   .past ol {
