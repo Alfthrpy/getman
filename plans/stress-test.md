@@ -1,6 +1,7 @@
 # Plan: stress test dan stack Podman di Getman
 
 Status: fase 1 sampai 6 sudah dikerjakan di branch `feat/stress-test`.
+Revisi setelah evaluasi UI/UX: lihat bagian 13 (status tiap prioritas di sana).
 
 Yang berbeda dari rencana:
 
@@ -340,3 +341,55 @@ Tiap fase satu PR yang bisa dipakai dan lulus pemeriksaan di `CONTRIBUTING.md`
 | Perilaku `podman-compose` berbeda | Deteksi provider, tolak dengan pesan jelas |
 | Fitur besar sulit masuk upstream | Buka issue di `fzn0x/getman` sebelum fase 1 jika ingin dikirim ke sana |
 | Salah sasaran ke server orang lain | Persetujuan host, batas atas user dan durasi |
+
+## 13. Revisi setelah evaluasi UI/UX
+
+Evaluasi dilakukan dengan menjalankan test sungguhan di UI: server yang kadang
+error, server yang mati, Stop di tengah test, reload saat test berjalan, dan dua
+test sekaligus. Hasilnya dibagi jadi enam prioritas. Tiap prioritas satu commit.
+
+### 13.1 Temuan
+
+| # | Temuan | Bukti |
+|---|---|---|
+| 1 | Bukan skenario stress: hanya ramp-up lalu tahan. Tidak ada tahapan, spike, soak, ramp-down, atau titik patah | `Shape` hanya punya `vus`, `ramp_up_s`, `rate` |
+| 2 | Tidak ada fail-fast: target mati dihantam penuh sampai durasi habis | 392 req/s, Failed 100%, kartu tetap "Running · 25 s left" |
+| 3 | Preflight tidak ada: peringatan yang sudah diketahui sebelum mulai baru tampil setelah test berjalan; tidak ada "coba 1 iterasi" | `loadPlan` mengembalikan `warnings`, UI hanya memakai `targets` |
+| 4 | Hasil tidak bisa dibandingkan: tanpa compare, baseline, label, atau alasan gagal di daftar | Daftar Past tests hanya nama folder dan ✓/✗ |
+| 5 | Reload atau tutup halaman menghentikan test tanpa petunjuk | Setelah reload tampil "Ready when you are" |
+| 6 | Setelan tidak ada di workspace; tidak bisa di-commit untuk tim atau CI | Hanya state tab |
+| 7 | Data sudah dihitung tapi tidak tampil: `statuses`, `bytes`, `connections`, `iterations`, `missed`; jumlah user tidak digambar; tidak ada unduh laporan di UI | `LoadTotals`, `LoadPoint.vus` tidak dipakai komponen |
+| 8 | Test yang berjalan tidak terlihat dari tab lain; Start tetap aktif lalu gagal dengan "a load test is already running" | Tab strip tanpa penanda |
+| 9 | Realisme rendah: threshold hanya global, tanpa data file, tanpa jeda | Sudah tertulis di docs sebagai batasan |
+
+### 13.2 Prioritas
+
+| P | Isi | Temuan | Status |
+|---|---|---|---|
+| 1 | Fail-fast (berhenti otomatis saat tidak ada request yang berhasil, dan `--abort-on` dengan batas yang bisa diatur), preflight (peringatan dan host sebelum Start, "Coba 1 iterasi") | 2, 3 | Belum |
+| 2 | Grafik user, sebaran status, byte, iterasi, koneksi, iterasi terlewat; unduh laporan JSON dari UI | 7 | Belum |
+| 3 | Penanda running di tab, Start dinonaktifkan dengan tautan ke test yang berjalan, petunjuk setelah reload | 5, 8 | Belum |
+| 4 | Compare dua test, baseline, label, alasan gagal dan setelan di Past tests | 4 | Belum |
+| 5 | Tahapan (`stages`): step, spike, ramp-down; pencarian titik patah | 1 | Belum |
+| 6 | Profil load di file workspace; test tetap berjalan di server saat tab ditutup dan bisa disambung lagi | 5, 6 | Belum |
+
+Di luar prioritas ini dan sengaja ditunda: threshold per request, data file
+(CSV), jeda antar request (temuan 9). Ketiganya mengubah model request dan perlu
+rancangan sendiri.
+
+### 13.3 Keputusan untuk P1
+
+- Penjaga bawaan: setelah 5 detik, jika ada request yang selesai dan tidak satu
+  pun berhasil, test berhenti dengan alasan "every request failed". Mati-matian
+  menghantam server yang mati tidak menghasilkan angka yang berarti. Dimatikan
+  dengan `--no-fail-fast`, karena test yang memang menguji penolakan (semua 4xx)
+  bisa sah.
+- `--abort-on <EXPR>` (boleh diulang): kondisi yang dibaca tiap detik dari titik
+  per detik, memakai tata bahasa threshold (`error_rate>20%`, `p95>2s`). Test
+  berhenti jika kondisi itu berlaku `--abort-for` detik berturut-turut (bawaan
+  5). Detik tanpa request tidak menambah dan tidak mengulang hitungan.
+- Test yang berhenti sendiri berstatus tidak lulus, exit code 1, dan `stopped`
+  berisi alasannya.
+- "Coba 1 iterasi" memakai mesin yang sama dengan 1 user dan 1 iterasi, tidak
+  disimpan di Past tests.
+
