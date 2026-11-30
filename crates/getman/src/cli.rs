@@ -100,6 +100,17 @@ pub(crate) struct LoadArgs {
     #[arg(long, short = 'n', value_name = "COUNT")]
     pub(crate) iterations: Option<u64>,
 
+    /// Change the users over the test in stages, each as TIME:USERS, such as
+    /// 30s:20 then 1m:100: the users go evenly to that number over that
+    /// time. Repeat for more. Replaces --vus, --duration and --ramp-up.
+    #[arg(
+        long = "stage",
+        value_name = "TIME:USERS",
+        value_parser = parse_stage,
+        conflicts_with_all = ["vus", "duration", "iterations", "ramp_up", "rate"],
+    )]
+    pub(crate) stages: Vec<getman_core::load::Stage>,
+
     /// Time over which the users, or with --rate the rate, build up.
     #[arg(long, value_name = "TIME", value_parser = parse_duration)]
     pub(crate) ramp_up: Option<std::time::Duration>,
@@ -600,6 +611,10 @@ fn parse_duration(text: &str) -> Result<std::time::Duration, String> {
         _ => return Err(invalid()),
     };
     std::time::Duration::try_from_secs_f64(number * scale).map_err(|_| invalid())
+}
+
+fn parse_stage(text: &str) -> Result<getman_core::load::Stage, String> {
+    text.parse().map_err(|e: getman_core::Error| e.to_string())
 }
 
 fn parse_threshold(text: &str) -> Result<Threshold, String> {

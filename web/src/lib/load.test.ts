@@ -16,8 +16,12 @@ import {
   optionsSummary,
   perSecond,
   phaseOf,
+  readStages,
   serviceUse,
   setupNotes,
+  stageAt,
+  stageLine,
+  stagePreset,
   shownServices,
   toggleService,
   thresholdActual,
@@ -249,7 +253,7 @@ describe("comparing tests", () => {
 
   const report = (rps: number, p95: number, error_rate: number, vus = 10) =>
     ({
-      shape: { vus, duration_s: 30, ramp_up_s: 0, rate: null, cookies: true },
+      shape: { vus, duration_s: 30, ramp_up_s: 0, rate: null, stages: [], cookies: true },
       total: {
         rps,
         error_rate,
@@ -283,6 +287,7 @@ describe("comparing tests", () => {
       duration_s: 20,
       ramp_up_s: 6,
       rate: null,
+      stages: 0,
       passed: true,
       stopped: null,
       misses: [],
@@ -320,5 +325,69 @@ describe("comparing tests", () => {
     expect(baselineFor(list, ["shop"], "staging")?.id).toBe("c");
     expect(baselineFor(list, ["shop"], null, "a")).toBeNull();
     expect(baselineFor(list, ["nope"], null)).toBeNull();
+  });
+});
+
+describe("stages", () => {
+  const rows = (...pairs: [string, string][]) =>
+    pairs.map(([duration, users]) => ({ duration, users }));
+
+  it("reads the stages as typed", () => {
+    expect(readStages(rows(["10", "20"], ["30", "100"], ["5", "0"]))).toEqual({
+      stages: ["10s:20", "30s:100", "5s:0"],
+      peak: 100,
+      total: 45,
+    });
+    for (const bad of [
+      rows(["0", "5"]),
+      rows(["", "5"]),
+      rows(["10", "2.5"]),
+      rows(["10", "-1"]),
+      rows(["10", "3000"]),
+      rows(["10", "0"]),
+      rows(["4000", "5"]),
+    ]) {
+      expect(readStages(bad), JSON.stringify(bad)).toHaveProperty("error");
+    }
+  });
+
+  it("describes a test with stages instead of users and duration", () => {
+    const staged = { ...form(), stages: rows(["10", "20"], ["30", "100"]), rate: "5" };
+    expect(loadArgs(staged, ["shop"])).toMatchObject({
+      args: { vus: 100, duration_s: 40, ramp_up_s: 0, rate: null, stages: ["10s:20", "30s:100"] },
+    });
+    expect(loadArgs({ ...staged, stages: rows(["0", "1"]) }, [])).toHaveProperty("error");
+    const command = loadCommand(staged, ["shop"]);
+    expect(command).toContain("--stage 10s:20 --stage 30s:100");
+    expect(command).not.toContain("--vus");
+    expect(command).not.toContain("--rate");
+    expect(optionsSummary(staged)).toContain("2 stages");
+  });
+
+  it("finds the stage a second falls in", () => {
+    const stages = ["10s:20", "30s:100", "5s:0"];
+    expect(stageAt(0, stages)).toEqual({ index: 0 });
+    expect(stageAt(10, stages)).toEqual({ index: 1 });
+    expect(stageAt(44, stages)).toEqual({ index: 2 });
+    expect(stageAt(45, stages)).toBeNull();
+    expect(phaseOf(15, 0, 45, stages)).toBe("Stage 2 of 3");
+    expect(phaseOf(50, 0, 45, stages)).toBe("Finishing");
+  });
+
+  it("draws where the users go", () => {
+    expect(stageLine(rows(["10", "20"], ["30", "100"], ["x", "1"]))).toEqual([
+      [0, 0],
+      [10, 20],
+      [40, 100],
+    ]);
+  });
+
+  it("offers ways to probe a limit, scaled to the users asked for", () => {
+    const step = stagePreset("step", 100);
+    expect(step.map((r) => r.users)).toEqual(["25", "25", "50", "50", "75", "75", "100", "100"]);
+    expect(readStages(step)).toMatchObject({ peak: 100 });
+    expect(stagePreset("spike", 50).at(2)).toEqual({ duration: "5", users: "50" });
+    expect(stagePreset("ramp", 10).at(-1)).toEqual({ duration: "10", users: "0" });
+    expect(stagePreset("step", 2)[0]?.users).toBe("1");
   });
 });

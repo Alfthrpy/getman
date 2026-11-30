@@ -12,6 +12,8 @@
     missReason,
     optionsSummary,
     perSecond,
+    readStages,
+    stagePreset,
     serviceUse,
     shownServices,
     usersVary,
@@ -44,6 +46,7 @@
   import LoadErrors from "./LoadErrors.svelte";
   import LoadResponses from "./LoadResponses.svelte";
   import LoadServices from "./LoadServices.svelte";
+  import LoadStages from "./LoadStages.svelte";
   import LoadSummary from "./LoadSummary.svelte";
   import LoadTry from "./LoadTry.svelte";
   import RequestPlan from "./RequestPlan.svelte";
@@ -95,6 +98,8 @@
   const options = $derived(optionsSummary(tab.form));
   /** How many of the tucked away settings are set, to say so while shut. */
   const changed = $derived(options ? options.split(" · ").length : 0);
+  /** The stages as read, when the test has them. */
+  const staged = $derived(tab.form.stages.length ? readStages(tab.form.stages) : null);
   const stackRuns = $derived(anyRunning(stack.containers));
   const seconds = $derived(tab.series.map((p) => p.at));
   /** While a test runs, its charts grow toward its planned end. */
@@ -205,28 +210,44 @@
             {/each}
           </select>
         </label>
-        <label class="part">
-          <span class="muted">Users</span>
-          <input
-            class="mono"
-            inputmode="numeric"
-            size="4"
-            bind:value={tab.form.vus}
-            disabled={tab.running}
-          />
-        </label>
-        <label class="part">
-          <span class="muted">For</span>
-          <input
-            class="mono"
-            inputmode="decimal"
-            size="4"
-            aria-label="Duration in seconds"
-            bind:value={tab.form.duration}
-            disabled={tab.running}
-          />
-          <span class="muted">s</span>
-        </label>
+        {#if tab.form.stages.length}
+          <button
+            type="button"
+            class="part"
+            title="The users change over the test: edit the stages under Options"
+            onclick={() => (tab.optionsOpen = true)}
+          >
+            <Icon name="sort" size={16} />
+            <span class="muted">Stages</span>
+            <span class="num"
+              >{#if staged && "peak" in staged}{tab.form.stages.length} · up to {staged.peak} users ·
+                {Math.round(staged.total)} s{:else}needs a look{/if}</span
+            >
+          </button>
+        {:else}
+          <label class="part">
+            <span class="muted">Users</span>
+            <input
+              class="mono"
+              inputmode="numeric"
+              size="4"
+              bind:value={tab.form.vus}
+              disabled={tab.running}
+            />
+          </label>
+          <label class="part">
+            <span class="muted">For</span>
+            <input
+              class="mono"
+              inputmode="decimal"
+              size="4"
+              aria-label="Duration in seconds"
+              bind:value={tab.form.duration}
+              disabled={tab.running}
+            />
+            <span class="muted">s</span>
+          </label>
+        {/if}
         <button
           type="button"
           class="part"
@@ -252,31 +273,62 @@
     </div>
     {#if tab.optionsOpen}
       <div class="options">
-        <label title="Time over which the users, or the rate, build up">
-          <span class="bitmap">Ramp-up</span>
-          <span class="unit">
-            <input
-              class="input short"
-              inputmode="decimal"
-              bind:value={tab.form.rampUp}
-              disabled={tab.running}
-            />
-            <span class="muted">s</span>
-          </span>
-        </label>
-        <label title="Iterations to start a second; empty to send as fast as the users can">
-          <span class="bitmap">Rate</span>
-          <span class="unit">
-            <input
-              class="input short"
-              inputmode="decimal"
-              placeholder="None"
-              bind:value={tab.form.rate}
-              disabled={tab.running}
-            />
-            <span class="muted">/s</span>
-          </span>
-        </label>
+        <div class="shape" role="radiogroup" aria-label="How the users change">
+          <button
+            type="button"
+            role="radio"
+            aria-checked={!tab.form.stages.length}
+            class:on={!tab.form.stages.length}
+            disabled={tab.running}
+            onclick={() => (tab.form.stages = [])}>Steady</button
+          >
+          <button
+            type="button"
+            role="radio"
+            aria-checked={tab.form.stages.length > 0}
+            class:on={tab.form.stages.length > 0}
+            disabled={tab.running}
+            onclick={() => {
+              if (!tab.form.stages.length)
+                tab.form.stages = stagePreset("step", Number(tab.form.vus) || 10);
+            }}
+            title="Change the users over the test, to see where the service gives way"
+            >Stages</button
+          >
+        </div>
+        {#if tab.form.stages.length}
+          <LoadStages
+            bind:rows={tab.form.stages}
+            peak={Number(tab.form.vus) || 10}
+            disabled={tab.running}
+          />
+        {:else}
+          <label title="Time over which the users, or the rate, build up">
+            <span class="bitmap">Ramp-up</span>
+            <span class="unit">
+              <input
+                class="input short"
+                inputmode="decimal"
+                bind:value={tab.form.rampUp}
+                disabled={tab.running}
+              />
+              <span class="muted">s</span>
+            </span>
+          </label>
+          <label title="Iterations to start a second; empty to send as fast as the users can">
+            <span class="bitmap">Rate</span>
+            <span class="unit">
+              <input
+                class="input short"
+                inputmode="decimal"
+                placeholder="None"
+                bind:value={tab.form.rate}
+                disabled={tab.running}
+              />
+              <span class="muted">/s</span>
+            </span>
+          </label>
+        {/if}
         <label>
           <span class="bitmap">p95 below</span>
           <span class="unit">
@@ -1061,6 +1113,31 @@
 
   .short {
     width: 80px;
+  }
+
+  .shape {
+    display: flex;
+    flex: 0 0 auto;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--r-full);
+    background: var(--fill);
+  }
+
+  .shape button {
+    height: 24px;
+    padding: 0 var(--s3);
+    border: 0;
+    border-radius: var(--r-full);
+    background: none;
+    color: var(--on-surface-variant);
+    font-size: var(--fs-meta);
+    font-weight: 500;
+  }
+
+  .shape button.on {
+    background: var(--secondary-container);
+    color: var(--on-secondary-container);
   }
 
   .unit {

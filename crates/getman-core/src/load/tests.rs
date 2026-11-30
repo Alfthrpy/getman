@@ -686,3 +686,115 @@ async fn an_abort_rule_ends_a_test_that_goes_wrong() {
     );
     assert!(!report.passed);
 }
+
+#[test]
+fn a_test_breaks_where_a_threshold_is_missed_and_stays_missed() {
+    let at = |at: f64, vus: usize, p95: f64| Point {
+        at,
+        vus,
+        requests: 10,
+        latency: Latency {
+            p95,
+            ..Latency::default()
+        },
+        ..Point::default()
+    };
+    let series = [
+        at(1.0, 10, 100.0),
+        // A blip does not count.
+        at(2.0, 20, 400.0),
+        at(3.0, 30, 150.0),
+        at(4.0, 40, 350.0),
+        at(5.0, 50, 500.0),
+        at(6.0, 60, 450.0),
+        at(7.0, 70, 900.0),
+    ];
+    let slow: Threshold = "p95<300ms".parse().unwrap();
+    let found = guard::breakpoint(&series, &[slow]).unwrap();
+    assert!((found.at_s - 4.0).abs() < 1e-9);
+    assert_eq!(found.vus, 40);
+    assert_eq!(found.threshold, "p95<300ms");
+    // With another threshold crossed sooner, that one is told.
+    let early: Threshold = "p95<90ms".parse().unwrap();
+    let found = guard::breakpoint(&series, &[slow, early]).unwrap();
+    assert_eq!(found.threshold, "p95<90ms");
+    assert!((found.at_s - 1.0).abs() < 1e-9);
+    // Throughput is not a limit that a rising load crosses, and a test
+    // that stayed within its thresholds did not break.
+    let rps: Threshold = "rps>1000".parse().unwrap();
+    assert!(guard::breakpoint(&series, &[rps]).is_none());
+    let fine: Threshold = "p95<2s".parse().unwrap();
+    assert!(guard::breakpoint(&series, &[fine]).is_none());
+    assert!(guard::breakpoint(&[], &[slow]).is_none());
+}
+
+#[test]
+fn stages_cannot_be_mixed_with_what_they_replace() {
+    let stages = vec!["2s:3".parse::<Stage>().unwrap()];
+    let base = || LoadOptions {
+        stages: stages.clone(),
+        ..LoadOptions::default()
+    };
+    assert!(base().check().is_ok());
+    for options in [
+        LoadOptions {
+            rate: Some(5.0),
+            ..base()
+        },
+        LoadOptions {
+            iterations: Some(5),
+            ..base()
+        },
+        LoadOptions {
+            ramp_up: Duration::from_secs(1),
+            ..base()
+        },
+    ] {
+        assert!(options.check().is_err(), "{options:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stages_set_how_many_users_there_are() {
+    let server = test_server::spawn().await;
+    let (_dir, executor) = setup(&server.url(""));
+    add(&executor, "echo", &request("{{base}}/echo", &[]));
+    let stages = ["1s:2", "2s:6", "1s:0"]
+        .iter()
+        .map(|s| s.parse().unwrap())
+        .collect();
+    let started = std::time::Instant::now();
+    let report = test(
+        &executor,
+        LoadOptions {
+            stages,
+            ..LoadOptions::default()
+        },
+    )
+    .await;
+    // Four seconds, with the users the stages call for and no more.
+    assert!(started.elapsed() < Duration::from_secs(8), "{report:#?}");
+    assert_eq!(report.shape.vus, 6);
+    assert_eq!(report.shape.duration_s, Some(4.0));
+    assert_eq!(report.shape.stages.len(), 3);
+    let busiest = report.series.iter().map(|p| p.vus).max().unwrap();
+    assert!(busiest <= 6, "{report:#?}");
+    assert!(report.total.requests > 0 && report.total.failed == 0);
+    // The last second lets everyone go; the busy ones had more.
+    let by = |second: f64| {
+        report
+            .series
+            .iter()
+            .find(|p| (p.at - second).abs() < 0.6)
+            .map_or(0, |p| p.requests)
+    };
+    assert!(
+        by(3.0) > by(1.0),
+        "{:?}",
+        report
+            .series
+            .iter()
+            .map(|p| (p.at, p.requests, p.vus))
+            .collect::<Vec<_>>()
+    );
+}

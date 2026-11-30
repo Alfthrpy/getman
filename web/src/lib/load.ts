@@ -23,6 +23,14 @@ export interface LoadForm {
   abortErrors: string;
   /** Stop when no request has succeeded in the first seconds. */
   failFast: boolean;
+  /** How the users change over the test; empty for a steady number. */
+  stages: StageRow[];
+}
+
+/** One stage as typed: over this many seconds, the users go to this number. */
+export interface StageRow {
+  duration: string;
+  users: string;
 }
 
 export function newForm(environment: string): LoadForm {
@@ -39,6 +47,7 @@ export function newForm(environment: string): LoadForm {
     watchStack: true,
     abortErrors: "",
     failFast: true,
+    stages: [],
   };
 }
 
@@ -56,6 +65,32 @@ export function loadArgs(
   targets: string[],
 ): { args: LoadArgs } | { error: string } {
   const number = (text: string) => (text.trim() === "" ? null : Number(text));
+  const abort = number(form.abortErrors);
+  if (abort !== null && !(abort > 0 && abort <= 100)) {
+    return { error: "Stop above must be a percentage above 0, up to 100, or empty." };
+  }
+  const shared = {
+    targets,
+    environment: form.environment || null,
+    cookies: form.cookies,
+    thresholds: thresholds(form),
+    abort_on: abort === null ? [] : [`error_rate>${abort}%`],
+    fail_fast: form.failFast,
+  };
+  if (form.stages.length) {
+    const read = readStages(form.stages);
+    if ("error" in read) return read;
+    return {
+      args: {
+        ...shared,
+        vus: read.peak,
+        duration_s: read.total,
+        ramp_up_s: 0,
+        rate: null,
+        stages: read.stages,
+      },
+    };
+  }
   const vus = number(form.vus);
   if (vus === null || !Number.isInteger(vus) || vus < 1 || vus > 2000) {
     return { error: "Users must be a whole number from 1 to 2000." };
@@ -72,23 +107,8 @@ export function loadArgs(
   if (rate !== null && !(rate > 0 && rate <= 100000)) {
     return { error: "Rate must be above 0, or empty for no limit." };
   }
-  const abort = number(form.abortErrors);
-  if (abort !== null && !(abort > 0 && abort <= 100)) {
-    return { error: "Stop above must be a percentage above 0, up to 100, or empty." };
-  }
   return {
-    args: {
-      targets,
-      environment: form.environment || null,
-      vus,
-      duration_s: duration,
-      ramp_up_s: rampUp,
-      rate,
-      cookies: form.cookies,
-      thresholds: thresholds(form),
-      abort_on: abort === null ? [] : [`error_rate>${abort}%`],
-      fail_fast: form.failFast,
-    },
+    args: { ...shared, vus, duration_s: duration, ramp_up_s: rampUp, rate },
   };
 }
 
@@ -105,10 +125,14 @@ export function loadCommand(form: LoadForm, targets: string[]): string {
     "getman load",
     ...targets.map(quoted),
     flag("-e", form.environment),
-    flag("--vus", form.vus),
-    form.duration.trim() ? `--duration ${form.duration.trim()}s` : "",
-    Number(form.rampUp) > 0 ? `--ramp-up ${form.rampUp.trim()}s` : "",
-    flag("--rate", form.rate),
+    ...(form.stages.length
+      ? form.stages.map((s) => `--stage ${s.duration.trim()}s:${s.users.trim()}`)
+      : [
+          flag("--vus", form.vus),
+          form.duration.trim() ? `--duration ${form.duration.trim()}s` : "",
+          Number(form.rampUp) > 0 ? `--ramp-up ${form.rampUp.trim()}s` : "",
+          flag("--rate", form.rate),
+        ]),
     form.cookies ? "" : "--no-cookies",
     ...thresholds(form).map((t) => `-t ${quoted(t)}`),
     form.abortErrors.trim() ? `--abort-on ${quoted(`error_rate>${form.abortErrors.trim()}%`)}` : "",
@@ -146,8 +170,9 @@ export function failureKeys(failures: LoadFailure[]): string[] {
 /** The form's less used settings that are set, in a few words. */
 export function optionsSummary(form: LoadForm): string {
   return [
-    Number(form.rampUp) > 0 ? `ramp-up ${form.rampUp.trim()} s` : "",
-    form.rate.trim() ? `${form.rate.trim()}/s` : "",
+    form.stages.length ? `${form.stages.length} stages` : "",
+    !form.stages.length && Number(form.rampUp) > 0 ? `ramp-up ${form.rampUp.trim()} s` : "",
+    !form.stages.length && form.rate.trim() ? `${form.rate.trim()}/s` : "",
     ...thresholds(form),
     form.abortErrors.trim() ? `stops above ${form.abortErrors.trim()}% errors` : "",
     form.failFast ? "" : "goes on if all fail",
@@ -247,7 +272,16 @@ export function thresholdActual(threshold: string, actual: number | null): strin
 }
 
 /** The phase of a running test, from how far along it is. */
-export function phaseOf(elapsed: number, rampUp: number, planned: number | null): string {
+export function phaseOf(
+  elapsed: number,
+  rampUp: number,
+  planned: number | null,
+  stages: string[] = [],
+): string {
+  if (stages.length) {
+    const at = stageAt(elapsed, stages);
+    return at ? `Stage ${at.index + 1} of ${stages.length}` : "Finishing";
+  }
   if (rampUp > 0 && elapsed < rampUp) return "Ramping up";
   if (planned !== null && planned - elapsed <= 2) return "Wrapping up";
   return "Steady";
@@ -402,6 +436,9 @@ export function setupNotes(from: LoadShape, to: LoadShape): string[] {
   const note = (name: string, x: string, y: string) => {
     if (x !== y) notes.push(`${name} ${x} → ${y}`);
   };
+  if (from.stages.join() !== to.stages.join()) {
+    notes.push(`stages ${from.stages.length || "none"} → ${to.stages.length || "none"}`);
+  }
   note("users", String(from.vus), String(to.vus));
   note("duration", `${from.duration_s ?? "–"} s`, `${to.duration_s ?? "–"} s`);
   note("ramp-up", `${from.ramp_up_s} s`, `${to.ramp_up_s} s`);
@@ -412,9 +449,12 @@ export function setupNotes(from: LoadShape, to: LoadShape): string[] {
 
 /** A kept test's setup in a few words: `40 users · 20 s · ramp-up 6 s`. */
 export function listingSetup(past: LoadListing): string {
+  const time = past.duration_s ? `${Math.round(past.duration_s * 10) / 10} s` : "";
+  if (past.stages > 0)
+    return [`${past.stages} stages`, `up to ${past.vus} users`, time].join(" · ");
   return [
     `${past.vus} users`,
-    past.duration_s ? `${Math.round(past.duration_s * 10) / 10} s` : "",
+    time,
     past.ramp_up_s > 0 ? `ramp-up ${past.ramp_up_s} s` : "",
     past.rate ? `${past.rate}/s` : "",
   ]
@@ -449,4 +489,90 @@ export function baselineFor(
         (past.about.environment ?? null) === environment,
     ) ?? null
   );
+}
+
+const STAGE = /^(\d+(?:\.\d+)?)s:(\d+)$/;
+
+/** The stages of a report, each as seconds and users. */
+function parseStages(stages: string[]): { seconds: number; users: number }[] {
+  return stages.map((text) => {
+    const match = STAGE.exec(text);
+    return { seconds: Number(match?.[1] ?? 0), users: Number(match?.[2] ?? 0) };
+  });
+}
+
+/** Which stage `elapsed` seconds fall in, or null once they are all over. */
+export function stageAt(elapsed: number, stages: string[]): { index: number } | null {
+  let end = 0;
+  const found = parseStages(stages).findIndex((stage) => {
+    end += stage.seconds;
+    return elapsed < end;
+  });
+  return found < 0 ? null : { index: found };
+}
+
+/** The stages as typed, read, or why they cannot make a test. */
+export function readStages(
+  rows: StageRow[],
+): { stages: string[]; peak: number; total: number } | { error: string } {
+  if (rows.length > 50) return { error: "Use at most 50 stages." };
+  let total = 0;
+  let peak = 0;
+  const stages: string[] = [];
+  for (const [i, row] of rows.entries()) {
+    const seconds = Number(row.duration);
+    const users = Number(row.users);
+    if (row.duration.trim() === "" || !(seconds >= 1)) {
+      return { error: `Stage ${i + 1} must last at least a second.` };
+    }
+    if (row.users.trim() === "" || !Number.isInteger(users) || users < 0 || users > 2000) {
+      return { error: `Stage ${i + 1} must go to a whole number of users from 0 to 2000.` };
+    }
+    total += seconds;
+    peak = Math.max(peak, users);
+    stages.push(`${seconds}s:${users}`);
+  }
+  if (peak < 1) return { error: "At least one stage must have users." };
+  if (total > 3600) return { error: "The stages take up to 3600 seconds in all." };
+  return { stages, peak, total };
+}
+
+/** Where the users are in time, as points to draw: from nothing to each stage's end. */
+export function stageLine(rows: StageRow[]): [number, number][] {
+  const points: [number, number][] = [[0, 0]];
+  let at = 0;
+  for (const row of rows) {
+    const seconds = Number(row.duration);
+    const users = Number(row.users);
+    if (!(seconds >= 1) || !Number.isFinite(users)) continue;
+    at += seconds;
+    points.push([at, Math.max(0, users)]);
+  }
+  return points;
+}
+
+/** The users the Users field names, shaped as a test that probes limits does. */
+export function stagePreset(kind: "step" | "spike" | "ramp", peak: number): StageRow[] {
+  const at = (share: number) => String(Math.max(1, Math.round(peak * share)));
+  const row = (duration: number, share: number): StageRow => ({
+    duration: String(duration),
+    users: share === 0 ? "0" : at(share),
+  });
+  switch (kind) {
+    case "step":
+      return [
+        row(5, 0.25),
+        row(10, 0.25),
+        row(5, 0.5),
+        row(10, 0.5),
+        row(5, 0.75),
+        row(10, 0.75),
+        row(5, 1),
+        row(10, 1),
+      ];
+    case "spike":
+      return [row(10, 0.1), row(20, 0.1), row(5, 1), row(20, 1), row(5, 0.1), row(20, 0.1)];
+    case "ramp":
+      return [row(30, 1), row(30, 1), row(10, 0)];
+  }
 }

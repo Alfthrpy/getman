@@ -11,6 +11,8 @@ getman load checkout -e local --vus 50 -d 2m    # a folder
 getman load checkout --vus 50 --ramp-up 10s \
   -t 'p95<300ms' -t 'error_rate<1%'             # pass or fail
 getman load checkout --rate 200 --vus 100       # 200 iterations a second
+getman load checkout --stage 30s:20 --stage 1m:200 --stage 30s:0 \
+  -t 'p95<300ms'                                # users climb, then leave
 getman load checkout --stack                    # with the stack running around it
 ```
 
@@ -77,6 +79,29 @@ stops a test started from the UI; its tab says so when the page opens again,
 and what it measured until then is under Past tests. Closing a tab whose
 test is running asks first. Only one test runs at a time: a tab whose test is
 running has a dot, and **Start** in the others says where it is running.
+
+### Stages
+
+To see where a service gives way, change the users as the test goes.
+`--stage 30s:20 --stage 1m:200 --stage 30s:0` goes to 20 users over 30
+seconds, then to 200 over a minute, then lets everyone go over 30 seconds;
+between two levels the number rises or falls evenly. The test lasts as long
+as all the stages together, and its users are the most any stage reaches.
+Stages replace `--vus`, `--duration`, `--iterations`, `--ramp-up` and
+`--rate`.
+
+In the UI, **Stages** under Options sets them in rows, with **Step up**,
+**Spike** and **Ramp and hold** to start from, and a line showing how the
+users will go. A user rests while there are fewer users than its number and
+finishes the pass it is in before it does; a user that rests and is wanted
+again keeps its variables and cookies.
+
+With thresholds, the report says where the test **first went past one and
+stayed there**: a threshold on a latency or the error rate missed for 3
+seconds in a row, judged second by second, with the users busy when it
+began. Where the load rises, that is where the service gave way. It is shown
+above the thresholds, printed by the terminal, and kept in the report as
+`breakpoint`.
 
 ### Stopping by itself
 

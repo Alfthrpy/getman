@@ -38,6 +38,7 @@ pub(crate) async fn load(args: LoadArgs) -> Outcome {
         iterations: args.iterations,
         ramp_up: args.ramp_up.unwrap_or_default(),
         rate: args.rate,
+        stages: args.stages.clone(),
         cookies: !args.no_cookies,
         thresholds: args.thresholds.clone(),
         fail_fast: (!args.no_fail_fast).then_some(getman_core::load::FAIL_FAST),
@@ -214,6 +215,19 @@ fn plural(n: u64, one: &str) -> String {
 }
 
 fn describe(shape: &Shape) -> String {
+    if !shape.stages.is_empty() {
+        let stages = shape
+            .stages
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(" ");
+        return format!(
+            "up to {} in {} stages: {stages}",
+            plural(u64::from(shape.vus), "user"),
+            shape.stages.len()
+        );
+    }
     let mut text = plural(u64::from(shape.vus), "user");
     if let Some(iterations) = shape.iterations {
         text.push_str(&format!(", {}", plural(iterations, "iteration")));
@@ -397,6 +411,21 @@ fn summary(report: &LoadReport) {
                 .map_or_else(|| "nothing measured".into(), |a| format!("was {a}"));
             anstream::println!("  {mark} {}  {}", threshold.threshold, paint(DIM, &actual));
         }
+    }
+    if let Some(broke) = &report.breakpoint {
+        anstream::println!();
+        anstream::println!(
+            "  {}",
+            paint(
+                RED,
+                &format!(
+                    "Went past {} from {:.0} s, with {} busy.",
+                    broke.threshold,
+                    broke.at_s,
+                    plural(broke.vus as u64, "user")
+                )
+            )
+        );
     }
     anstream::println!();
     if let Some(stopped) = &report.stopped {

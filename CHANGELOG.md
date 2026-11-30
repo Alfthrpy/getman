@@ -35,6 +35,10 @@ All notable changes to Getman are listed here. The format follows
 - Past load tests show how each was set up and why it failed, can be named,
   compared two at a time, and one can be the baseline that later tests of
   the same requests are put against. A baseline is not deleted to make room.
+- Load tests can change the users over the test in stages
+  (`--stage 30s:20 --stage 1m:200`, or **Stages** under Options with Step up,
+  Spike and Ramp and hold to start from), and the report says where a test
+  first went past a threshold and stayed there.
 
 ## [0.4.0] - 2026-11-15
 

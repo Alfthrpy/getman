@@ -928,6 +928,8 @@ export interface LoadShape {
   iterations: number | null;
   ramp_up_s: number;
   rate: number | null;
+  /** How the users changed over the test, each as `30s:20`. */
+  stages: string[];
   cookies: boolean;
 }
 
@@ -945,6 +947,12 @@ export interface LoadFailure {
   first_at: number;
 }
 
+export interface LoadBreakpoint {
+  threshold: string;
+  at_s: number;
+  vus: number;
+}
+
 export interface LoadReport {
   shape: LoadShape;
   requests: RunItem[];
@@ -957,6 +965,8 @@ export interface LoadReport {
   other_failures: number;
   warnings: string[];
   stopped: string | null;
+  /** Where it first went past a threshold and stayed there. */
+  breakpoint: LoadBreakpoint | null;
   passed: boolean;
 }
 
@@ -997,6 +1007,8 @@ export interface LoadListing {
   rate: number | null;
   /** Why it ended early, if it did. */
   stopped: string | null;
+  /** How many stages the users went through; 0 for a steady test. */
+  stages: number;
   /** The thresholds it missed. */
   misses: { threshold: string; actual: number | null; passed: boolean }[];
 }

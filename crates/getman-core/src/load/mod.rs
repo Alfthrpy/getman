@@ -14,6 +14,7 @@
 mod engine;
 mod guard;
 mod plan;
+mod stages;
 mod stats;
 #[cfg(test)]
 mod tests;
@@ -32,8 +33,9 @@ use crate::execute::{Cancel, Executor};
 use crate::model::{Settings, Vars};
 use crate::runner::RunItem;
 
-pub use guard::{ABORT_FOR, FAIL_FAST};
+pub use guard::{ABORT_FOR, Breakpoint, FAIL_FAST};
 pub use plan::{Plan, Target};
+pub use stages::{MAX_STAGES, Stage};
 pub use stats::{
     FailureGroup, FailureKind, Failures, Latency, Point, RequestStats, ServiceSample, Totals,
 };
@@ -73,6 +75,9 @@ pub struct LoadOptions {
     pub ramp_up: Duration,
     /// Iterations to start a second.
     pub rate: Option<f64>,
+    /// How the users change over the test; with stages, they replace
+    /// `vus`, `duration` and `ramp_up`.
+    pub stages: Vec<Stage>,
     /// Whether each user keeps cookies, in a jar of its own.
     pub cookies: bool,
     /// What the totals must meet.
@@ -110,6 +115,7 @@ impl Default for LoadOptions {
             iterations: None,
             ramp_up: Duration::ZERO,
             rate: None,
+            stages: Vec::new(),
             cookies: true,
             thresholds: Vec::new(),
             fail_fast: Some(FAIL_FAST),
@@ -125,8 +131,21 @@ impl Default for LoadOptions {
 }
 
 impl LoadOptions {
+    /// With stages, the users, the time and the ramp-up they stand for.
+    fn staged(mut self) -> Self {
+        if !self.stages.is_empty() {
+            self.vus = stages::peak(&self.stages);
+            self.duration = Some(stages::total(&self.stages));
+            self.ramp_up = Duration::ZERO;
+        }
+        self
+    }
+
     /// How long new requests are started for, at most.
     fn time_limit(&self) -> Duration {
+        if !self.stages.is_empty() {
+            return stages::total(&self.stages);
+        }
         self.duration.unwrap_or(if self.iterations.is_some() {
             MAX_DURATION
         } else {
@@ -137,6 +156,18 @@ impl LoadOptions {
     /// Refuses a test that cannot be run as asked.
     pub fn check(&self) -> Result<()> {
         let invalid = |message: String| Err(Error::Invalid(message));
+        if !self.abort_on.is_empty() && self.abort_for < Duration::from_secs(1) {
+            return invalid("an abort rule must hold for at least a second".into());
+        }
+        if !self.stages.is_empty() {
+            if self.rate.is_some() || self.iterations.is_some() || !self.ramp_up.is_zero() {
+                return invalid(
+                    "stages set the users and the time: use no rate, iterations or ramp-up with them"
+                        .into(),
+                );
+            }
+            return stages::check(&self.stages, MAX_VUS, MAX_DURATION);
+        }
         if !(1..=MAX_VUS).contains(&self.vus) {
             return invalid(format!("use between 1 and {MAX_VUS} users"));
         }
@@ -152,9 +183,6 @@ impl LoadOptions {
         }
         if self.ramp_up > limit {
             return invalid("the ramp-up is longer than the test".into());
-        }
-        if !self.abort_on.is_empty() && self.abort_for < Duration::from_secs(1) {
-            return invalid("an abort rule must hold for at least a second".into());
         }
         if let Some(rate) = self.rate
             && !(rate > 0.0 && rate <= MAX_RATE)
@@ -181,6 +209,8 @@ pub struct Shape {
     pub ramp_up_s: f64,
     /// Iterations to start a second.
     pub rate: Option<f64>,
+    /// How the users changed over the test, if they did.
+    pub stages: Vec<Stage>,
     /// Whether users kept cookies.
     pub cookies: bool,
 }
@@ -211,6 +241,8 @@ pub struct LoadReport {
     pub warnings: Vec<String>,
     /// Why it ended early, if it did.
     pub stopped: Option<String>,
+    /// Where it first went past a threshold and stayed there.
+    pub breakpoint: Option<Breakpoint>,
     /// Whether it ran to the end and met every threshold, or, with none,
     /// had no failed request.
     pub passed: bool,
@@ -262,6 +294,7 @@ pub async fn run(
     mut on_event: impl FnMut(LoadEvent) + Send,
 ) -> Result<LoadReport> {
     options.check()?;
+    let options = options.staged();
     let loaded = plan::load(executor, &options)?;
     let allowed = options
         .allow_hosts
@@ -298,6 +331,7 @@ pub async fn run(
         iterations: options.iterations,
         ramp_up_s: options.ramp_up.as_secs_f64(),
         rate: options.rate,
+        stages: options.stages.clone(),
         cookies: options.cookies,
     };
     let requests = loaded.plan.requests.clone();
@@ -421,6 +455,7 @@ pub async fn run(
             total.missed
         ));
     }
+    let breakpoint = guard::breakpoint(&series, &shared.options.thresholds);
     let met = if thresholds.is_empty() {
         total.requests > 0 && total.failed == 0
     } else {
@@ -436,6 +471,7 @@ pub async fn run(
         other_failures: collector.ungrouped(),
         passed: met && !cancelled && crashed == 0,
         stopped: ended_by.or_else(|| cancelled.then(|| "cancelled".into())),
+        breakpoint,
         total,
         thresholds,
         warnings,

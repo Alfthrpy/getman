@@ -12,7 +12,7 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use getman_core::execute::Cancel;
-use getman_core::load::{self, LoadEvent, LoadOptions, Threshold};
+use getman_core::load::{self, LoadEvent, LoadOptions, Stage, Threshold};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -77,6 +77,9 @@ struct LoadArg {
     ramp_up_s: f64,
     #[serde(default)]
     rate: Option<f64>,
+    /// How the users change over the test, each as `30s:20`.
+    #[serde(default)]
+    stages: Vec<Stage>,
     #[serde(default = "yes")]
     cookies: bool,
     #[serde(default)]
@@ -121,6 +124,7 @@ fn options(state: &AppState, arg: LoadArg) -> Result<LoadOptions, ApiError> {
         iterations: arg.iterations,
         ramp_up: seconds(arg.ramp_up_s)?,
         rate: arg.rate,
+        stages: arg.stages,
         cookies: arg.cookies,
         thresholds: arg.thresholds,
         abort_on: arg.abort_on,

@@ -215,6 +215,23 @@ pub(super) async fn user(shared: Arc<Shared>, number: u32, http: Arc<HttpClient>
     }
     let mut context = shared.loaded.context.clone();
     while !shared.stopping() {
+        // With stages, a user rests while there are fewer users than its number.
+        if !options.stages.is_empty() {
+            let now = shared.start.elapsed().as_secs_f64();
+            match super::stages::next_wanted(&options.stages, number, now) {
+                None => break,
+                Some(at) if at > now + 1e-3 => {
+                    if !shared
+                        .wait_until(shared.start + Duration::from_secs_f64(at))
+                        .await
+                    {
+                        break;
+                    }
+                    continue;
+                }
+                Some(_) => {}
+            }
+        }
         let k = shared.next.fetch_add(1, Ordering::Relaxed);
         if options.iterations.is_some_and(|limit| k >= limit) {
             break;

@@ -159,6 +159,8 @@ export interface LoadArgs {
   rate?: number | null;
   cookies?: boolean;
   thresholds?: string[];
+  /** How the users change over the test, each as `30s:20`; they replace `duration_s` and `ramp_up_s`. */
+  stages?: string[];
   /** Conditions on a second of the test that end it, such as `error_rate>20%`. */
   abort_on?: string[];
   abort_for_s?: number;

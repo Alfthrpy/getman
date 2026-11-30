@@ -49,6 +49,8 @@ pub(crate) struct Listing {
     pub(crate) duration_s: Option<f64>,
     pub(crate) ramp_up_s: f64,
     pub(crate) rate: Option<f64>,
+    /// How many stages the users went through; 0 for a steady test.
+    pub(crate) stages: usize,
     /// Why it ended early, if it did.
     pub(crate) stopped: Option<String>,
     /// The thresholds it missed.
@@ -82,6 +84,7 @@ impl StoredLoad {
             duration_s: report.shape.duration_s,
             ramp_up_s: report.shape.ramp_up_s,
             rate: report.shape.rate,
+            stages: report.shape.stages.len(),
             stopped: report.stopped.clone(),
             misses: report
                 .thresholds

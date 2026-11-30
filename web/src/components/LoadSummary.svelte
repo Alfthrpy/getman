@@ -46,7 +46,7 @@
   const sub = $derived.by(() => {
     if (!report) {
       if (!total) return "Starting the users…";
-      const phase = phaseOf(elapsed, tab.shape?.ramp_up_s ?? 0, planned);
+      const phase = phaseOf(elapsed, tab.shape?.ramp_up_s ?? 0, planned, tab.shape?.stages ?? []);
       const left = planned ? ` · ${Math.max(0, Math.ceil(planned - elapsed))} s left` : "";
       const nothing = total.requests > 0 && total.failed === total.requests;
       return `${phase} · ${last?.vus ?? 0} of ${tab.shape?.vus ?? "?"} users busy${left}${
@@ -115,6 +115,18 @@
       aria-valuenow={Math.min(Math.round(elapsed), planned)}
       style:--done="{done * 100}%"
     ></div>
+  {/if}
+
+  {#if report?.breakpoint}
+    <p class="broke">
+      <Icon name="warning" size={16} />
+      <span>
+        Went past <span class="mono">{report.breakpoint.threshold}</span> from
+        <span class="num">{Math.round(report.breakpoint.at_s)} s</span>, with
+        <span class="num">{report.breakpoint.vus}</span>
+        {report.breakpoint.vus === 1 ? "user" : "users"} busy.
+      </span>
+    </p>
   {/if}
 
   {#if ordered.length}
@@ -273,6 +285,18 @@
     border-radius: var(--r-full);
     background: var(--primary);
     transition: width 1s linear;
+  }
+
+  .broke {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--s2);
+    margin: 0;
+  }
+
+  .broke :global(.icon) {
+    flex: none;
+    color: var(--warn);
   }
 
   .thresholds {
