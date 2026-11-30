@@ -31,6 +31,7 @@
   import LoadChart from "./LoadChart.svelte";
   import LoadErrors from "./LoadErrors.svelte";
   import LoadServices from "./LoadServices.svelte";
+  import LoadStream from "./LoadStream.svelte";
   import LoadSummary from "./LoadSummary.svelte";
   import RequestPlan from "./RequestPlan.svelte";
 
@@ -103,6 +104,7 @@
     {seconds}
     {until}
     bind:cursor
+    live={tab.running}
     format={cpus}
     series={[{ label: "In use", style: "main", values: shape(service.cpus) }]}
     limit={service.cpuLimit === null ? null : { label: "Limit", value: service.cpuLimit }}
@@ -113,6 +115,14 @@
   <span class="meter" class:full={share >= 0.9} aria-hidden="true">
     <span style:width="{share * 100}%"></span>
   </span>
+{/snippet}
+
+{#snippet gauge(label: string, text: string, limit: string, share: number)}
+  <div class="gauge">
+    <span class="muted">{label}</span>
+    <span class="num">{text} <span class="muted">{limit}</span></span>
+    {@render meter(share)}
+  </div>
 {/snippet}
 
 <div class="load">
@@ -352,7 +362,9 @@
           <div class="cell wide">
             <LoadChart
               title="Latency"
-              height={170}
+              height={190}
+              area
+              live={tab.running}
               {seconds}
               {until}
               bind:cursor
@@ -367,6 +379,7 @@
           <div class="cell" class:wide={!tab.total?.failed}>
             <LoadChart
               title="Requests a second"
+              live={tab.running}
               {seconds}
               {until}
               bind:cursor
@@ -380,6 +393,7 @@
             <div class="cell">
               <LoadChart
                 title="Failures a second"
+                live={tab.running}
                 {seconds}
                 {until}
                 bind:cursor
@@ -400,15 +414,35 @@
       {/if}
 
       {#if services.length}
-        <section class="block" aria-label="CPU of the services">
-          <LoadServices {services} bind:chosen={tab.services} />
-          <div class="charts inner">
-            {#each shown as service (service.name)}
-              <div class="cell" class:wide={shown.length === 1}>
-                {@render cpuChart(service, `${service.name} · CPU`)}
-              </div>
-            {/each}
+        <section class="strip" aria-label="What the services used">
+          <div class="heading">
+            <h3 class="bitmap">Services</h3>
+            <button class="btn quiet" onclick={() => (tab.view = "services")}
+              >Charts and details</button
+            >
           </div>
+          <ul>
+            {#each services as service, i (service.name)}
+              <li style:--i={i}>
+                <span class="sname">
+                  {service.name}
+                  {#if service.killed}<span class="bad">killed: out of memory</span>{/if}
+                </span>
+                {@render gauge(
+                  "CPU peak",
+                  cpus(service.cpuPeak),
+                  service.cpuLimit === null ? "no limit" : `of ${service.cpuLimit}`,
+                  reached(service.cpuPeak, service.cpuLimit),
+                )}
+                {@render gauge(
+                  "Memory peak",
+                  amount(service.memoryPeak),
+                  service.memoryLimit === null ? "no limit" : `of ${amount(service.memoryLimit)}`,
+                  reached(service.memoryPeak, service.memoryLimit),
+                )}
+              </li>
+            {/each}
+          </ul>
         </section>
       {/if}
 
@@ -481,8 +515,11 @@
         </details>
       {/if}
     {:else}
-      <div class="empty">
-        <h2>Ready to test</h2>
+      <div class="ready">
+        <div class="stage">
+          <LoadStream ambient rps={0} share={0} latency={90} vus={Number(tab.form.vus) || 1} />
+        </div>
+        <h2>Ready when you are</h2>
         <p>
           Many users send the ticked requests at once, with their checks and captures. Scripts do
           not run. The same test from a terminal:
@@ -919,15 +956,31 @@
   .charts {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
-    gap: 1px;
-    overflow: hidden;
-    border-bottom: 1px solid var(--divider);
+    gap: var(--s3);
+    padding: 0 var(--s4) var(--s3);
   }
 
   .cell {
     min-width: 0;
     padding: var(--s3) var(--s4) var(--s2);
-    box-shadow: 0 0 0 1px var(--divider);
+    border-radius: var(--r-md);
+    background: var(--surface-container-low);
+    animation: rise var(--dur-long) var(--ease-out) both;
+  }
+
+  .cell:nth-child(2) {
+    animation-delay: 70ms;
+  }
+
+  .cell:nth-child(3) {
+    animation-delay: 140ms;
+  }
+
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
   }
 
   .cell.wide {
@@ -935,7 +988,7 @@
   }
 
   .charts.inner {
-    border-bottom: 0;
+    padding-top: var(--s3);
   }
 
   /* A service's CPU, memory and throttling fit one row sooner. */
@@ -962,6 +1015,21 @@
     font-weight: 500;
   }
 
+  .errors,
+  .strip {
+    margin: 0 var(--s4) var(--s3);
+    overflow: hidden;
+    border-radius: var(--r-md);
+    background: var(--surface-container-low);
+    animation: rise var(--dur-long) var(--ease-out) both;
+  }
+
+  .errors :global(li:last-child),
+  .strip li:last-child {
+    border-bottom: 0;
+  }
+
+  .strip .heading,
   .errors .heading {
     display: flex;
     align-items: center;
@@ -971,9 +1039,46 @@
     border-bottom: 1px solid var(--divider);
   }
 
-  .errors h3 {
+  .errors h3,
+  .strip h3 {
     margin: 0;
     color: var(--on-surface-variant);
+  }
+
+  .strip ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+    gap: var(--s3);
+    margin: 0;
+    padding: var(--s3) var(--s4) var(--s4);
+    list-style: none;
+  }
+
+  .strip li {
+    display: grid;
+    gap: var(--s2);
+    padding: var(--s3);
+    border-radius: var(--r-sm);
+    background: var(--surface);
+    animation: rise var(--dur-medium) var(--ease-out) both;
+    animation-delay: calc(var(--i, 0) * 60ms);
+  }
+
+  .sname {
+    font-weight: 500;
+  }
+
+  .gauge {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 4px var(--s3);
+    font-size: var(--fs-meta);
+  }
+
+  .gauge :global(.meter) {
+    grid-column: 1 / -1;
+    width: 100%;
+    margin: 0;
   }
 
   .figures {
@@ -1053,6 +1158,7 @@
     display: block;
     height: 100%;
     background: var(--primary);
+    transition: width var(--dur-long) var(--ease);
   }
 
   .meter.full span {
@@ -1064,9 +1170,43 @@
     padding: var(--s4);
   }
 
-  /* The empty state sits under the form rather than filling the view. */
-  .load .empty {
-    height: auto;
+  /* Before a test: the lanes idle, and the same test as a command. */
+  .ready {
+    display: grid;
+    justify-items: start;
+    gap: var(--s3);
+    max-width: 640px;
+    padding: var(--s5) var(--s4);
+    color: var(--on-surface-variant);
+  }
+
+  .ready h2 {
+    margin: 0;
+    color: var(--on-surface);
+    font-size: var(--fs-headline);
+    font-weight: 400;
+  }
+
+  .ready p {
+    margin: 0;
+    max-width: 52ch;
+  }
+
+  .ready pre {
+    margin: 0;
+    padding: var(--s2) var(--s3);
+    border-radius: var(--r-sm);
+    background: var(--surface-container-low);
+    color: var(--on-surface);
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+
+  .stage {
+    width: 100%;
+    border-radius: var(--r-md);
+    background: var(--surface-container-low);
+    opacity: 0.8;
   }
 
   .past ol {

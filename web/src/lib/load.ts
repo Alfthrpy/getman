@@ -215,3 +215,24 @@ export function latency(ms: number): string {
 export function perSecond(value: number): string {
   return value < 100 ? String(Math.round(value * 10) / 10) : count(Math.round(value));
 }
+
+/** The metric a threshold looks at: `p95` of `p95<500ms`. */
+export function thresholdMetric(threshold: string): string {
+  return /^[a-z0-9_]+/i.exec(threshold.trim())?.[0] ?? "";
+}
+
+/** What a threshold's test reached, in the unit the threshold is written in. */
+export function thresholdActual(threshold: string, actual: number | null): string {
+  if (actual === null) return "nothing measured";
+  const metric = thresholdMetric(threshold);
+  if (metric === "error_rate") return `${Math.round(actual * 100) / 100}%`;
+  if (metric === "rps") return `${perSecond(actual)}/s`;
+  return latency(actual);
+}
+
+/** The phase of a running test, from how far along it is. */
+export function phaseOf(elapsed: number, rampUp: number, planned: number | null): string {
+  if (rampUp > 0 && elapsed < rampUp) return "Ramping up";
+  if (planned !== null && planned - elapsed <= 2) return "Wrapping up";
+  return "Steady";
+}

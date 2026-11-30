@@ -25,6 +25,10 @@
     height?: number;
     /** The index the pointer or the keyboard is on, or -1. */
     cursor: number;
+    /** Whether the test is still running: the newest point beats. */
+    live?: boolean;
+    /** Tint the ground under the main line; for the chart that matters most. */
+    area?: boolean;
   }
 
   let {
@@ -37,7 +41,11 @@
     until = null,
     height = 120,
     cursor = $bindable(),
+    live = false,
+    area = false,
   }: Props = $props();
+
+  const uid = $props.id();
 
   const LEFT = 56;
   const RIGHT = 4;
@@ -63,6 +71,19 @@
   const shown = $derived(cursor >= 0 && cursor < seconds.length ? cursor : -1);
   /** The tooltip sits on the side of the cursor with more room. */
   const flipped = $derived(shown >= 0 && x(shown) > width / 2);
+
+  const lead = $derived((series.find((s) => s.style === "main") ?? series[0])?.values ?? []);
+  /** The newest value of the main line, where the pulse sits. */
+  const newest = $derived.by(() => {
+    for (let i = lead.length - 1; i >= 0; i--) if (lead[i] !== null) return i;
+    return -1;
+  });
+  /** The ground under the main line, when it has no gaps. */
+  const ground = $derived(
+    area && lead.length > 1 && lead.every((v) => v !== null)
+      ? `${linePath(lead, x, y)} L${x(lead.length - 1).toFixed(1)} ${y(0).toFixed(1)} L${x(0).toFixed(1)} ${y(0).toFixed(1)} Z`
+      : "",
+  );
 
   function leave(): void {
     active = false;
@@ -161,9 +182,23 @@
       {#if limit}
         <line x1={LEFT} x2={width - RIGHT} y1={y(limit.value)} y2={y(limit.value)} class="limit" />
       {/if}
+      {#if ground}
+        <defs>
+          <linearGradient id="{uid}-ground" x1="0" x2="0" y1="0" y2="1">
+            <stop offset="0" class="ground-top" />
+            <stop offset="1" class="ground-bottom" />
+          </linearGradient>
+        </defs>
+        <path d={ground} style:fill="url(#{uid}-ground)" class="ground" />
+      {/if}
       {#each series as line (line.label)}
         <path d={linePath(line.values, x, y)} class={line.style} />
       {/each}
+      {#if live && newest >= 0}
+        {@const at = lead[newest] ?? 0}
+        <circle cx={x(newest)} cy={y(at)} r="4" class="beat" />
+        <circle cx={x(newest)} cy={y(at)} r="4" class="ripple" />
+      {/if}
       {#if shown >= 0}
         <line x1={x(shown)} x2={x(shown)} y1={TOP} y2={height - BOTTOM} class="cursor" />
         {#each series as line (line.label)}
@@ -307,6 +342,45 @@
     stroke: var(--on-surface-variant);
     stroke-width: 1;
     stroke-dasharray: 8 4;
+  }
+
+  path.ground {
+    stroke: none;
+  }
+
+  .ground-top {
+    stop-color: var(--primary);
+    stop-opacity: 0.2;
+  }
+
+  .ground-bottom {
+    stop-color: var(--primary);
+    stop-opacity: 0;
+  }
+
+  .beat {
+    fill: var(--primary);
+    stroke: none;
+  }
+
+  .ripple {
+    fill: none;
+    stroke: var(--primary);
+    stroke-width: 1.5;
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: ripple 1.6s var(--ease-out) infinite;
+  }
+
+  @keyframes ripple {
+    from {
+      opacity: 0.7;
+      transform: scale(1);
+    }
+    to {
+      opacity: 0;
+      transform: scale(3.2);
+    }
   }
 
   .grid {

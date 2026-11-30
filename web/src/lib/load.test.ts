@@ -8,9 +8,11 @@ import {
   newForm,
   optionsSummary,
   perSecond,
+  phaseOf,
   serviceUse,
   shownServices,
   toggleService,
+  thresholdActual,
   thresholds,
 } from "./load";
 
@@ -145,5 +147,23 @@ describe("load test form", () => {
     expect(latency(1500)).toBe("1.50 s");
     expect(perSecond(12.34)).toBe("12.3");
     expect(perSecond(12480.4)).toBe("12,480");
+  });
+});
+
+describe("thresholdActual", () => {
+  it("writes each metric in its own unit", () => {
+    expect(thresholdActual("error_rate<1%", 5.5934)).toBe("5.59%");
+    expect(thresholdActual("p95<300ms", 437)).toBe("437 ms");
+    expect(thresholdActual("rps>500", 400)).toBe("400/s");
+    expect(thresholdActual("p99<1s", null)).toBe("nothing measured");
+  });
+});
+
+describe("phaseOf", () => {
+  it("names the ramp, the steady part and the end", () => {
+    expect(phaseOf(3, 10, 30)).toBe("Ramping up");
+    expect(phaseOf(12, 10, 30)).toBe("Steady");
+    expect(phaseOf(29, 10, 30)).toBe("Wrapping up");
+    expect(phaseOf(29, 0, null)).toBe("Steady");
   });
 });
