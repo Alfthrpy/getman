@@ -11,6 +11,7 @@
     perSecond,
     serviceUse,
     shownServices,
+    usersVary,
     type ServiceUse,
   } from "../lib/load";
   import {
@@ -20,6 +21,7 @@
     refreshLoads,
     refreshPreflight,
     reopenLoad,
+    saveReport,
     startLoad,
     stopLoad,
     tryLoad,
@@ -32,6 +34,7 @@
   import Icon from "./Icon.svelte";
   import LoadChart from "./LoadChart.svelte";
   import LoadErrors from "./LoadErrors.svelte";
+  import LoadResponses from "./LoadResponses.svelte";
   import LoadServices from "./LoadServices.svelte";
   import LoadSummary from "./LoadSummary.svelte";
   import LoadTry from "./LoadTry.svelte";
@@ -97,12 +100,14 @@
   /** The chosen tab, or the overview while that one is not there. */
   const view = $derived(views.some((v) => v.id === tab.view) ? tab.view : "overview");
   const charted = $derived((view === "overview" || view === "services") && tab.series.length > 0);
+  const varying = $derived(usersVary(tab.series));
   const behind = $derived(Math.max(0, ...tab.series.map((p) => p.lag_ms)));
 
   function resetPlan(): void {
     tab.plan = planFor(ws.tree, tab.target);
   }
 
+  const whole = (value: number) => String(Math.round(value));
   const cpus = (value: number) => `${Math.round(value * 100) / 100} CPU`;
   const percent = (value: number) => `${Math.round(value)}%`;
   const MIB = 1024 ** 2;
@@ -142,13 +147,20 @@
 <div class="load">
   <header>
     <h2><span class="muted">Load test</span> {title}</h2>
-    <button
-      class="btn quiet"
-      title={command}
-      onclick={() => void copyText(command, "Command copied")}
-    >
-      <Icon name="copy" /> Copy command
-    </button>
+    <div class="actions">
+      <button
+        class="btn quiet"
+        title={command}
+        onclick={() => void copyText(command, "Command copied")}
+      >
+        <Icon name="copy" /> Copy command
+      </button>
+      {#if tab.report && !tab.running}
+        <button class="btn quiet" onclick={() => saveReport(tab)}>
+          <Icon name="import" /> Download JSON
+        </button>
+      {/if}
+    </div>
   </header>
 
   <form
@@ -430,6 +442,19 @@
               ]}
             />
           </div>
+          {#if varying}
+            <div class="cell">
+              <LoadChart
+                title="Users busy"
+                live={tab.running}
+                {seconds}
+                {until}
+                bind:cursor
+                format={whole}
+                series={[{ label: "Users", style: "dashed", values: tab.series.map((p) => p.vus) }]}
+              />
+            </div>
+          {/if}
           {#if tab.total?.failed}
             <div class="cell">
               <LoadChart
@@ -616,6 +641,9 @@
       saved={tab.reopened !== null}
     />
   {:else if view === "requests"}
+    {#if tab.total}
+      <LoadResponses total={tab.total} rated={tab.shape?.rate != null} />
+    {/if}
     {#if tab.perRequest.length}
       <section class="table" aria-label="Figures by request">
         <div class="scroll">
@@ -809,6 +837,12 @@
     justify-content: space-between;
     gap: var(--s3);
     padding: var(--s2) var(--s3) 0 var(--s4);
+  }
+
+  .actions {
+    display: flex;
+    flex: none;
+    gap: var(--s1);
   }
 
   h2 {

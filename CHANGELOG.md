@@ -25,6 +25,10 @@ All notable changes to Getman are listed here. The format follows
   for a while. The Load test view reads what a test sends and where before
   it starts, and **Try one pass** sends each request once to see that they
   work.
+- The Load test view charts the users busy when a ramp-up changes them,
+  shows the answers by class with the status codes behind them, the data
+  received, passes, connections and missed passes, and saves a test's
+  report as JSON.
 
 ## [0.4.0] - 2026-11-15
 

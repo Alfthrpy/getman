@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  answerClasses,
+  dataSize,
   failureKeys,
   kindLabel,
   latency,
@@ -14,7 +16,10 @@ import {
   toggleService,
   thresholdActual,
   thresholds,
+  topStatuses,
+  usersVary,
 } from "./load";
+import type { LoadPoint } from "./types";
 
 const form = () => ({ ...newForm("local"), vus: "50", duration: "60", rampUp: "10", p95: "300" });
 
@@ -181,5 +186,41 @@ describe("phaseOf", () => {
     expect(phaseOf(12, 10, 30)).toBe("Steady");
     expect(phaseOf(29, 10, 30)).toBe("Wrapping up");
     expect(phaseOf(29, 0, null)).toBe("Steady");
+  });
+});
+
+describe("what a test got back", () => {
+  it("sorts the answers into classes and leaves out the empty ones", () => {
+    expect(
+      answerClasses({ "200": 7000, "503": 337, "429": 87, "301": 2 }, { connect: 3, timeout: 1 }),
+    ).toEqual([
+      { id: "ok", label: "2xx", count: 7000 },
+      { id: "redirect", label: "3xx", count: 2 },
+      { id: "client", label: "4xx", count: 87 },
+      { id: "server", label: "5xx", count: 337 },
+      { id: "none", label: "No answer", count: 4 },
+    ]);
+    expect(answerClasses({ "200": 5 }, {})).toEqual([{ id: "ok", label: "2xx", count: 5 }]);
+    expect(answerClasses({}, {})).toEqual([]);
+  });
+
+  it("lists the most frequent status codes", () => {
+    expect(topStatuses({ "200": 10, "503": 30, "404": 10 }, 2)).toEqual([
+      ["503", 30],
+      ["200", 10],
+    ]);
+  });
+
+  it("writes sizes for people", () => {
+    expect(dataSize(812)).toBe("812 B");
+    expect(dataSize(1536)).toBe("1.5 KB");
+    expect(dataSize(1024 * 1024 * 40)).toBe("40 MB");
+  });
+
+  it("tells whether the users changed", () => {
+    const at = (vus: number) => ({ vus }) as LoadPoint;
+    expect(usersVary([at(5), at(10)])).toBe(true);
+    expect(usersVary([at(10), at(10)])).toBe(false);
+    expect(usersVary([])).toBe(false);
   });
 });

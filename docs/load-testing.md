@@ -24,13 +24,14 @@ Before you start, the view says which servers the test sends to and what
 will not work as a run does, such as a variable with no value. **Try one
 pass** sends each request once, as one user, and shows how each went and,
 for those that failed, what was sent and what the server said. Nothing is
-kept.
+kept. **Download JSON** saves the report of the test shown, as `-r json`
+writes it.
 
 | Tab | |
 | --- | --- |
-| Overview | Charts of latency, requests, failures and each service's CPU, and the most frequent errors. **Smoothed** draws each second as the average of it and the four before it; **Every second** draws what was measured. The figures table under the charts is never smoothed |
+| Overview | Charts of latency, requests, failures, the users busy (when a ramp-up changes them) and each service's CPU, and the most frequent errors. **Smoothed** draws each second as the average of it and the four before it; **Every second** draws what was measured. The figures table under the charts is never smoothed |
 | Errors | Each sort of failure with how often it happened. Open one to see where it was sent, why it failed and the response body of the first one |
-| Requests | Each request's counts and latency |
+| Requests | The answers by class (2xx, 3xx, 4xx, 5xx, and requests that got none) with the status codes behind them, the data received, passes, connections opened and, with a rate, missed passes; then each request's counts and latency |
 | Services | CPU and memory of the stack's services against their limits, when watched |
 | Past tests | The reports kept |
 

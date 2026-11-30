@@ -1,6 +1,7 @@
 // Starting, stopping and reopening load tests, and the list of past ones.
 
 import { api, type LoadArgs } from "./api";
+import { download } from "./importing";
 import { loadArgs } from "./load";
 import { runTargets, planFor, refreshPlan } from "./plan";
 import { anyRunning } from "./stack";
@@ -226,6 +227,14 @@ export async function reopenLoad(tab: LoadTab, id: string): Promise<void> {
   } catch (error) {
     notify(message(error), "error");
   }
+}
+
+/** Offers the shown test's report as a JSON file, as `--reporter json` writes it. */
+export function saveReport(tab: LoadTab): void {
+  if (!tab.report) return;
+  const when = new Date(tab.reopened?.started ?? Date.now());
+  const stamp = when.toISOString().slice(0, 19).replace(/[:T]/g, "-");
+  download(`getman-load-${stamp}.json`, `${JSON.stringify(tab.report, null, 2)}\n`);
 }
 
 export async function forgetLoad(id: string): Promise<void> {

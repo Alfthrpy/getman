@@ -252,3 +252,63 @@ export function phaseOf(elapsed: number, rampUp: number, planned: number | null)
   if (planned !== null && planned - elapsed <= 2) return "Wrapping up";
   return "Steady";
 }
+
+/** A kind of answer the service gave, with how often. */
+export interface AnswerClass {
+  id: "ok" | "redirect" | "client" | "server" | "none";
+  label: string;
+  count: number;
+}
+
+/**
+ * The answers of a test by class: 2xx, 3xx, 4xx and 5xx, and the requests
+ * that were never answered (could not connect, timed out, broke off, were
+ * not allowed or could not be built). Classes nobody got are left out.
+ */
+export function answerClasses(
+  statuses: Record<string, number>,
+  failures: Partial<Record<string, number>>,
+): AnswerClass[] {
+  const sum = (from: number, to: number) =>
+    Object.entries(statuses)
+      .filter(([code]) => Number(code) >= from && Number(code) < to)
+      .reduce((total, [, n]) => total + n, 0);
+  const none = ["connect", "timeout", "send", "request", "blocked"].reduce(
+    (total, kind) => total + (failures[kind] ?? 0),
+    0,
+  );
+  const classes: AnswerClass[] = [
+    { id: "ok", label: "2xx", count: sum(200, 300) },
+    { id: "redirect", label: "3xx", count: sum(300, 400) },
+    { id: "client", label: "4xx", count: sum(400, 500) },
+    { id: "server", label: "5xx", count: sum(500, 600) },
+    { id: "none", label: "No answer", count: none },
+  ];
+  return classes.filter((c) => c.count > 0);
+}
+
+/** The status codes seen, the most frequent first. */
+export function topStatuses(statuses: Record<string, number>, limit = 8): [string, number][] {
+  return Object.entries(statuses)
+    .sort((a, b) => b[1] - a[1] || Number(a[0]) - Number(b[0]))
+    .slice(0, limit);
+}
+
+/** An amount of data for people: `812 B`, `1.4 MB`. */
+export function dataSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
+}
+
+/** Whether the number of users changed during the test, as with a ramp-up. */
+export function usersVary(series: LoadPoint[]): boolean {
+  const users = series.map((p) => p.vus);
+  return users.length > 1 && Math.max(...users) !== Math.min(...users);
+}
