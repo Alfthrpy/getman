@@ -29,6 +29,9 @@ All notable changes to Getman are listed here. The format follows
   shows the answers by class with the status codes behind them, the data
   received, passes, connections and missed passes, and saves a test's
   report as JSON.
+- A tab whose load test is running has a dot, **Start** in other tabs says
+  where the running test is, closing that tab asks first, and a tab that
+  was running when the page closed says the test was stopped.
 
 ## [0.4.0] - 2026-11-15
 

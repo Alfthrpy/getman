@@ -200,6 +200,7 @@
             <Icon name="globe" />
           {:else if tab.kind === "load"}
             <Icon name="clock" />
+            {#if tab.running}<span class="live" role="img" aria-label="Running"></span>{/if}
           {:else if tab.kind === "stack"}
             <Icon name="container" />
           {:else}
@@ -252,6 +253,15 @@
 {/if}
 
 <style>
+  /* A load test is running in this tab. */
+  .live {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    margin-left: -2px;
+    border-radius: 50%;
+    background: var(--primary);
+  }
   /* Open requests as tabs on the surface container. The active one takes
      the page's surface and rounded top corners, so it joins the request
      below; the rest show a state layer on hover. */

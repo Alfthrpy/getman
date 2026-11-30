@@ -30,7 +30,7 @@
   import { runWhat } from "../lib/runs.svelte";
   import { amount, anyRunning } from "../lib/stack";
   import { refreshContainers, stack } from "../lib/stack.svelte";
-  import { findNode, ws, type LoadTab } from "../lib/store.svelte";
+  import { findNode, selectTab, tabs, tabTitle, ws, type LoadTab } from "../lib/store.svelte";
   import Icon from "./Icon.svelte";
   import LoadChart from "./LoadChart.svelte";
   import LoadErrors from "./LoadErrors.svelte";
@@ -65,6 +65,11 @@
     const timer = setTimeout(() => void refreshPreflight(tab), 250);
     return () => clearTimeout(timer);
   });
+
+  /** The load test running in another tab: only one runs at a time. */
+  const blocker = $derived(
+    tabs.list.find((t) => t.kind === "load" && t.running && t.id !== tab.id),
+  );
 
   const title = $derived(tab.target === "" ? ws.name : (findNode(tab.target)?.name ?? tab.target));
   const ticked = $derived(tab.plan.filter((item) => item.include).length);
@@ -222,7 +227,7 @@
           ><Icon name="stop" /> Stop</button
         >
       {:else}
-        <button class="btn primary go" disabled={ticked === 0 || tab.starting}
+        <button class="btn primary go" disabled={ticked === 0 || tab.starting || !!blocker}
           ><Icon name="play" /> Start</button
         >
       {/if}
@@ -339,6 +344,14 @@
       </div>
     {/if}
   </form>
+
+  {#if blocker}
+    <p class="busy">
+      Another load test is running, in
+      <button class="link" onclick={() => selectTab(blocker.id)}>{tabTitle(blocker)}</button>. One
+      runs at a time.
+    </p>
+  {/if}
 
   {#if tab.error}
     <p class="error" role="alert">{tab.error}</p>
@@ -618,7 +631,7 @@
           <button
             class="btn"
             onclick={() => void tryLoad(tab)}
-            disabled={ticked === 0 || tab.trying || tab.starting}
+            disabled={ticked === 0 || tab.trying || tab.starting || !!blocker}
           >
             <Icon name="play" />
             {tab.trying ? "Sending…" : "Try one pass"}
@@ -983,6 +996,23 @@
     align-items: center;
     gap: var(--s2);
     height: var(--control);
+  }
+
+  .busy {
+    margin: 0 var(--s4) var(--s3);
+    padding: var(--s2) var(--s3);
+    border-radius: var(--r-sm);
+    background: var(--secondary-container);
+    color: var(--on-secondary-container);
+  }
+
+  .busy .link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font-weight: 500;
+    text-decoration: underline;
   }
 
   .error {

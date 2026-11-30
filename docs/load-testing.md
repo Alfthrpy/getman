@@ -73,7 +73,10 @@ are read once, before the test starts.
 When the time is up, no new request starts, and those under way may
 finish. <kbd>Ctrl</kbd> <kbd>C</kbd>, or **Stop** in the UI, ends the test
 at once with a report of what was measured. Closing or reloading the page
-stops a test started from the UI.
+stops a test started from the UI; its tab says so when the page opens again,
+and what it measured until then is under Past tests. Closing a tab whose
+test is running asks first. Only one test runs at a time: a tab whose test is
+running has a dot, and **Start** in the others says where it is running.
 
 ### Stopping by itself
 

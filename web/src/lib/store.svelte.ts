@@ -478,10 +478,30 @@ export function cycleTab(step: number): void {
   focusTab(tabs.list[next]!.id);
 }
 
+/** Stops the load tests among `list`, which closing their tabs would leave running. */
+function stopLoads(list: Tab[]): void {
+  for (const tab of list) if (tab.kind === "load" && tab.running) void api.loadCancel(tab.loadId);
+}
+
+const runningLoad = (tab: Tab) => tab.kind === "load" && tab.running;
+
 export function closeTab(id: string, force = false): void {
   const at = tabs.list.findIndex((tab) => tab.id === id);
   if (at < 0) return;
   const tab = tabs.list[at]!;
+  if (!force && runningLoad(tab)) {
+    confirmDialog({
+      title: "Stop the load test?",
+      body: "Closing this tab stops the test. What it measured until then is kept under Past tests.",
+      confirm: "Stop and close",
+      danger: true,
+      onConfirm: () => {
+        stopLoads([tab]);
+        closeTab(id, true);
+      },
+    });
+    return;
+  }
   if (!force && isDirty(tab)) {
     confirmDialog({
       title: `Close ${tabTitle(tab)}?`,
@@ -505,6 +525,19 @@ export function closeTab(id: string, force = false): void {
 export function closeTabs(ids: string[], force = false): void {
   const closing = tabs.list.filter((tab) => ids.includes(tab.id));
   if (closing.length === 0) return;
+  if (!force && closing.some(runningLoad)) {
+    confirmDialog({
+      title: "Stop the load test?",
+      body: "Closing its tab stops the test. What it measured until then is kept under Past tests.",
+      confirm: "Stop and close",
+      danger: true,
+      onConfirm: () => {
+        stopLoads(closing);
+        closeTabs(ids, true);
+      },
+    });
+    return;
+  }
   const dirty = closing.filter(isDirty);
   if (!force && dirty.length > 0) {
     confirmDialog({
@@ -599,7 +632,12 @@ function saveTab(tab: Tab): SavedTab {
     case "stack":
       return { kind: "stack" };
     case "load":
-      return { kind: "load", target: tab.target, form: $state.snapshot(tab.form) };
+      return {
+        kind: "load",
+        target: tab.target,
+        form: $state.snapshot(tab.form),
+        running: tab.running || undefined,
+      };
   }
 }
 
@@ -656,7 +694,7 @@ function watchSession(): void {
                 : tab.kind === "runner"
                   ? tab.target
                   : tab.kind === "load"
-                    ? [tab.target, JSON.stringify(tab.form)]
+                    ? [tab.target, JSON.stringify(tab.form), tab.running]
                     : tab.id,
         ),
       );
@@ -756,10 +794,17 @@ async function openSaved(saved: SavedTab, taken: Set<string>): Promise<Tab | nul
       return saved.target === "" || findNode(saved.target) ? runnerTab(saved.target) : null;
     case "stack":
       return { kind: "stack", id: "stack" };
-    case "load":
-      return saved.target === "" || findNode(saved.target)
-        ? loadTab(saved.target, saved.form)
-        : null;
+    case "load": {
+      if (saved.target !== "" && !findNode(saved.target)) return null;
+      const tab = loadTab(saved.target, saved.form);
+      // A test lives only as long as the page that started it.
+      if (saved.running) {
+        tab.error =
+          "The page was closed or reloaded while this test was running, so it was stopped. " +
+          "What it measured until then is under Past tests.";
+      }
+      return tab;
+    }
   }
 }
 
