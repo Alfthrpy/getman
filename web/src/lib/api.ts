@@ -24,6 +24,7 @@ import type {
   LoadListing,
   LoadPlan,
   LoadReport,
+  RunAbout,
   LocalState,
   MockServer,
   Node,
@@ -284,6 +285,11 @@ export const api = {
   /** Runs a load test; its figures arrive each second. Resolves when it ends. */
   loadStart: (args: LoadArgs, onEvent: (event: LoadEvent) => void, onStart: (id: string) => void) =>
     streamed("/load", args, onEvent, (headers) => onStart(headers.get("x-load-id") ?? "")),
+  /** The test running on the server, which a page can follow. */
+  loadRunning: () => call<{ id: string; about: RunAbout } | null>("GET", "/load/running"),
+  /** Follows a running test from its start; resolves when it ends. */
+  loadAttach: (id: string, onEvent: (event: LoadEvent) => void, onStart: (id: string) => void) =>
+    streamed("/load/attach", { id }, onEvent, (headers) => onStart(headers.get("x-load-id") ?? id)),
   /** Sends every request once, as one user, and answers with what came back. */
   loadTry: (args: LoadArgs) => post<LoadReport>("/load/try", args),
   loadCancel: (id: string) => post("/load/cancel", { id }),

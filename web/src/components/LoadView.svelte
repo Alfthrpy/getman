@@ -25,12 +25,16 @@
     loadTargets,
     pastLoads,
     pickLoad,
+    attachLoad,
+    checkElsewhere,
+    elsewhere,
     refreshLoads,
     refreshPreflight,
     renameLoad,
     reopenLoad,
     saveReport,
     startLoad,
+    stopElsewhere,
     stopLoad,
     toggleBaseline,
     tryLoad,
@@ -60,6 +64,7 @@
   let cursor = $state(-1);
 
   onMount(() => {
+    void checkElsewhere();
     void refreshLoads();
     void refreshContainers();
     untrack(() => (tab.plan = refreshPlan(tab.plan, planFor(ws.tree, tab.target))));
@@ -266,7 +271,9 @@
           ><Icon name="stop" /> Stop</button
         >
       {:else}
-        <button class="btn primary go" disabled={ticked === 0 || tab.starting || !!blocker}
+        <button
+          class="btn primary go"
+          disabled={ticked === 0 || tab.starting || !!blocker || !!elsewhere.test}
           ><Icon name="play" /> Start</button
         >
       {/if}
@@ -420,6 +427,17 @@
       Another load test is running, in
       <button class="link" onclick={() => selectTab(blocker.id)}>{tabTitle(blocker)}</button>. One
       runs at a time.
+    </p>
+  {/if}
+
+  {#if elsewhere.test && !blocker && !tab.running}
+    <p class="busy">
+      A load test that another page started is running.
+      <button class="link" onclick={() => void attachLoad(tab, elsewhere.test!.id)}
+        >Follow it here</button
+      >
+      or
+      <button class="link" onclick={() => void stopElsewhere()}>stop it</button>.
     </p>
   {/if}
 

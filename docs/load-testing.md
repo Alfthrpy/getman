@@ -74,11 +74,15 @@ are read once, before the test starts.
 
 When the time is up, no new request starts, and those under way may
 finish. <kbd>Ctrl</kbd> <kbd>C</kbd>, or **Stop** in the UI, ends the test
-at once with a report of what was measured. Closing or reloading the page
-stops a test started from the UI; its tab says so when the page opens again,
-and what it measured until then is under Past tests. Closing a tab whose
-test is running asks first. Only one test runs at a time: a tab whose test is
-running has a dot, and **Start** in the others says where it is running.
+at once with a report of what was measured. A test started from the UI
+goes on if the page is closed or reloaded: when the page is back, its tab
+shows the test from the start and follows it to the end. If it ended while the
+page was away, the tab says so and the report is under Past tests. Closing a
+tab whose test is running asks first, and stops the test. Only one test runs
+at a time: a tab whose test is running has a dot, and **Start** in the others
+says where it is running. A test that another page started, or a tab that was
+closed, can be followed from any tab with **Follow it here**, or stopped.
+A test lasts as long as Getman does: when Getman stops, so does the test.
 
 ### Stages
 

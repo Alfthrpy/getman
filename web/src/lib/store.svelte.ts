@@ -414,6 +414,8 @@ export interface LoadTab {
   /** What one pass of the requests came back with, if it was tried. */
   tried: LoadReport | null;
   trying: boolean;
+  /** The test this tab was running when the page went, to follow again. */
+  resume: string;
   /** The kept tests ticked in Past tests, to compare. */
   picked: string[];
   /** The two kept tests being compared, the earlier first. */
@@ -642,6 +644,7 @@ function saveTab(tab: Tab): SavedTab {
         target: tab.target,
         form: $state.snapshot(tab.form),
         running: tab.running || undefined,
+        loadId: tab.running && tab.loadId ? tab.loadId : undefined,
       };
   }
 }
@@ -699,7 +702,7 @@ function watchSession(): void {
                 : tab.kind === "runner"
                   ? tab.target
                   : tab.kind === "load"
-                    ? [tab.target, JSON.stringify(tab.form), tab.running]
+                    ? [tab.target, JSON.stringify(tab.form), tab.running, tab.loadId]
                     : tab.id,
         ),
       );
@@ -802,11 +805,10 @@ async function openSaved(saved: SavedTab, taken: Set<string>): Promise<Tab | nul
     case "load": {
       if (saved.target !== "" && !findNode(saved.target)) return null;
       const tab = loadTab(saved.target, saved.form);
-      // A test lives only as long as the page that started it.
-      if (saved.running) {
-        tab.error =
-          "The page was closed or reloaded while this test was running, so it was stopped. " +
-          "What it measured until then is under Past tests.";
+      // A test goes on without the page: it is followed again once the tabs are back.
+      if (saved.running && saved.loadId) tab.resume = saved.loadId;
+      else if (saved.running) {
+        tab.error = "This test was running when the page went. Its results are under Past tests.";
       }
       return tab;
     }
@@ -847,6 +849,11 @@ async function restoreTabs(): Promise<void> {
     );
   }
   void refreshVariables();
+  // Load tests that went on without the page are followed again. Loaded
+  // on the spot: the module that follows them needs this one.
+  if (tabs.list.some((tab) => tab.kind === "load" && tab.resume)) {
+    void import("./load.svelte").then((load) => load.resumeLoads());
+  }
 }
 
 /** Reopens the tab closed last, or a given closed tab. */
@@ -1051,6 +1058,7 @@ function loadTab(target: string, form?: Partial<LoadForm>): LoadTab {
     preflightError: "",
     tried: null,
     trying: false,
+    resume: "",
     picked: [],
     comparing: null,
   };

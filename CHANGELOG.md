@@ -30,8 +30,9 @@ All notable changes to Getman are listed here. The format follows
   received, passes, connections and missed passes, and saves a test's
   report as JSON.
 - A tab whose load test is running has a dot, **Start** in other tabs says
-  where the running test is, closing that tab asks first, and a tab that
-  was running when the page closed says the test was stopped.
+  where the running test is, and closing that tab asks first. A test goes on
+  when its page is closed or reloaded: the tab follows it again from the
+  start, and another page can follow it or stop it.
 - Past load tests show how each was set up and why it failed, can be named,
   compared two at a time, and one can be the baseline that later tests of
   the same requests are put against. A baseline is not deleted to make room.

@@ -23,24 +23,107 @@ use crate::report::About;
 
 type Shared = State<Arc<AppState>>;
 
+/// What a page needs to follow a test it did not start, or to pick one up
+/// again after it was away: the events so far, and those still to come.
+#[derive(Debug, Default)]
+struct Live {
+    start: Option<Value>,
+    points: Vec<Value>,
+    last: Option<Value>,
+    end: Option<Value>,
+    listeners: Vec<tokio::sync::mpsc::UnboundedSender<Bytes>>,
+}
+
+fn line(event: &Value) -> Bytes {
+    let mut line = serde_json::to_vec(event).unwrap_or_default();
+    line.push(b'\n');
+    Bytes::from(line)
+}
+
+impl Live {
+    /// Remembers an event and hands it to every page that follows.
+    fn publish(&mut self, event: &Value) {
+        match event["event"].as_str() {
+            Some("start") => self.start = Some(event.clone()),
+            Some("tick") => {
+                if let Some(point) = event.get("point") {
+                    self.points.push(point.clone());
+                }
+                self.last = Some(event.clone());
+            }
+            Some("finish" | "error") => self.end = Some(event.clone()),
+            _ => {}
+        }
+        let bytes = line(event);
+        self.listeners.retain(|l| l.send(bytes.clone()).is_ok());
+    }
+
+    /// Lets go of those who follow, once what they were following is kept.
+    fn close(&mut self) {
+        self.listeners.clear();
+    }
+
+    /// The events so far, then those to come.
+    fn follow(&mut self) -> tokio::sync::mpsc::UnboundedReceiver<Bytes> {
+        let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+        let send = |event: &Value| {
+            let _ = sender.send(line(event));
+        };
+        if let Some(start) = &self.start {
+            send(start);
+        }
+        // Each second's point, with the figures so far on the last.
+        let total = self.last.as_ref().and_then(|l| l.get("total")).cloned();
+        for (i, point) in self.points.iter().enumerate() {
+            match (&self.last, i + 1 == self.points.len()) {
+                (Some(last), true) => send(last),
+                _ => send(&json!({
+                    "event": "tick",
+                    "point": point,
+                    "total": total,
+                    "per_request": [],
+                    "failures": [],
+                })),
+            }
+        }
+        if let Some(end) = &self.end {
+            send(end);
+        } else {
+            self.listeners.push(sender);
+        }
+        receiver
+    }
+}
+
+/// The test that is running.
+#[derive(Debug)]
+struct Running {
+    id: String,
+    cancel: Cancel,
+    /// Absent for the single pass of Try one pass, which nobody follows.
+    live: Option<(About, Arc<Mutex<Live>>)>,
+}
+
+type Slot = Arc<Mutex<Option<Running>>>;
+
 /// The one load test that may run at a time.
 #[derive(Debug, Default)]
 pub(crate) struct Jobs {
-    running: Arc<Mutex<Option<(String, Cancel)>>>,
+    running: Slot,
 }
 
 impl Jobs {
     /// Stops a test that is running, as when the server stops.
     pub(crate) fn cancel_all(&self) {
-        if let Some((_, cancel)) = self.running.lock().expect("load lock").as_ref() {
-            cancel.cancel();
+        if let Some(running) = self.running.lock().expect("load lock").as_ref() {
+            running.cancel.cancel();
         }
     }
 }
 
 /// Frees the place of a test when it ends, however it ends.
 struct Place {
-    running: Arc<Mutex<Option<(String, Cancel)>>>,
+    running: Slot,
 }
 
 impl Drop for Place {
@@ -55,6 +138,8 @@ pub(super) fn routes() -> Router<Arc<AppState>> {
         .route("/load/plan", post(plan))
         .route("/load/try", post(try_once))
         .route("/load/cancel", post(cancel))
+        .route("/load/running", get(running))
+        .route("/load/attach", post(attach))
         .route("/loads", get(list))
         .route("/loads/read", post(read))
         .route("/loads/delete", post(delete))
@@ -171,7 +256,12 @@ fn agreed(state: &AppState, options: &LoadOptions) -> Result<(), ApiError> {
 }
 
 /// Takes the place of the one test that may run, or says who has it.
-fn claim(state: &AppState, id: &str, cancel: &Cancel) -> Result<Place, ApiError> {
+fn claim(
+    state: &AppState,
+    id: &str,
+    cancel: &Cancel,
+    live: Option<(About, Arc<Mutex<Live>>)>,
+) -> Result<Place, ApiError> {
     let mut running = state.load.running.lock().expect("load lock");
     if running.is_some() {
         return Err(ApiError(
@@ -179,7 +269,11 @@ fn claim(state: &AppState, id: &str, cancel: &Cancel) -> Result<Place, ApiError>
             "a load test is already running".into(),
         ));
     }
-    *running = Some((id.to_owned(), cancel.clone()));
+    *running = Some(Running {
+        id: id.to_owned(),
+        cancel: cancel.clone(),
+        live,
+    });
     Ok(Place {
         running: Arc::clone(&state.load.running),
     })
@@ -199,15 +293,16 @@ async fn try_once(State(state): Shared, Json(arg): Json<LoadArg>) -> ApiResult {
     options.fail_fast = None;
     agreed(&state, &options)?;
     let cancel = Cancel::new();
-    let _place = claim(&state, &getman_core::dynamic::uuid_v4(), &cancel)?;
+    let _place = claim(&state, &getman_core::dynamic::uuid_v4(), &cancel, None)?;
     let secrets = state.secrets(options.environment.as_deref());
     let mut report = load::run(&state.executor, options, cancel, |_| {}).await?;
     secrets.mask_load_report(&mut report);
     Ok(Json(json!(report)))
 }
 
-/// Starts a test and streams its events as JSON lines. The test stops if
-/// the page stops listening: load nobody watches is load nobody can stop.
+/// Starts a test and streams its events as JSON lines. The test goes on if
+/// the page goes: it can be followed again with `/load/attach`, and stopped
+/// with `/load/cancel`.
 async fn start(State(state): Shared, Json(arg): Json<LoadArg>) -> ApiResult<Response> {
     let watch_stack = arg.watch_stack;
     let mut options = options(&state, arg)?;
@@ -216,7 +311,6 @@ async fn start(State(state): Shared, Json(arg): Json<LoadArg>) -> ApiResult<Resp
 
     let id = getman_core::dynamic::uuid_v4();
     let cancel = Cancel::new();
-    let place = claim(&state, &id, &cancel)?;
     let about = About {
         workspace: state.workspace().name(),
         targets: options.targets.clone(),
@@ -228,6 +322,13 @@ async fn start(State(state): Shared, Json(arg): Json<LoadArg>) -> ApiResult<Resp
         }),
         started: getman_core::time::now_millis(),
     };
+    let live = Arc::new(Mutex::new(Live::default()));
+    let place = claim(
+        &state,
+        &id,
+        &cancel,
+        Some((about.clone(), Arc::clone(&live))),
+    )?;
     let secrets = state.secrets(options.environment.as_deref());
     let watch = if watch_stack {
         let stack = super::stack::stack(&state);
@@ -245,38 +346,26 @@ async fn start(State(state): Shared, Json(arg): Json<LoadArg>) -> ApiResult<Resp
         None
     };
 
-    let (sender, receiver) = tokio::sync::mpsc::unbounded_channel::<Bytes>();
+    // The page that started the test follows it like any other: the test
+    // goes on if the page goes, and a page that comes back follows it again.
+    let receiver = live.lock().expect("live lock").follow();
     let task_state = Arc::clone(&state);
     let task_id = id.clone();
     tokio::spawn(async move {
         let _place = place;
         // Watched for as long as the test runs.
         let _watch = watch;
-        let line = |value: &Value| {
-            let mut line = serde_json::to_vec(value).unwrap_or_default();
-            line.push(b'\n');
-            sender.send(Bytes::from(line)).is_ok()
-        };
-        let listener_gone = cancel.clone();
-        let run = load::run(
+        let publish = |value: &Value| live.lock().expect("live lock").publish(value);
+        let result = load::run(
             &task_state.executor,
             options,
             cancel.clone(),
             |mut event: LoadEvent| {
                 secrets.mask_load_event(&mut event);
-                if !line(&json!(event)) {
-                    listener_gone.cancel();
-                }
+                publish(&json!(event));
             },
-        );
-        tokio::pin!(run);
-        let result = tokio::select! {
-            result = &mut run => result,
-            () = sender.closed() => {
-                cancel.cancel();
-                run.await
-            }
-        };
+        )
+        .await;
         match result {
             Ok(mut report) => {
                 secrets.mask_load_report(&mut report);
@@ -290,24 +379,65 @@ async fn start(State(state): Shared, Json(arg): Json<LoadArg>) -> ApiResult<Resp
                     crate::style::warn(&format!("the load test could not be kept: {e}"));
                 }
             }
-            Err(e) => {
-                line(&json!({ "event": "error", "error": e.to_string() }));
-            }
+            Err(e) => publish(&json!({ "event": "error", "error": e.to_string() })),
         }
+        // Only now, so that a page which sees the end finds the report listed.
+        live.lock().expect("live lock").close();
     });
 
+    Ok(ndjson(receiver, &id))
+}
+
+/// A stream of the events a test sends, as JSON lines.
+fn ndjson(receiver: tokio::sync::mpsc::UnboundedReceiver<Bytes>, id: &str) -> Response {
     let stream = futures_util::stream::unfold(receiver, |mut receiver| async move {
         receiver
             .recv()
             .await
             .map(|bytes| (Ok::<_, Infallible>(bytes), receiver))
     });
-    Ok(Response::builder()
+    Response::builder()
         .header(header::CONTENT_TYPE, "application/x-ndjson")
         .header(header::CACHE_CONTROL, "no-cache")
         .header("x-load-id", id)
         .body(Body::from_stream(stream))
-        .unwrap_or_default())
+        .unwrap_or_default()
+}
+
+/// The test that is running, if a page could follow it.
+async fn running(State(state): Shared) -> Json<Value> {
+    let running = state.load.running.lock().expect("load lock");
+    Json(match running.as_ref() {
+        Some(Running {
+            id,
+            live: Some((about, _)),
+            ..
+        }) => json!({ "id": id, "about": about }),
+        _ => Value::Null,
+    })
+}
+
+/// Follows the running test from its start: the events so far, then those
+/// to come.
+async fn attach(State(state): Shared, Json(arg): Json<Id>) -> ApiResult<Response> {
+    let live = {
+        let running = state.load.running.lock().expect("load lock");
+        match running.as_ref() {
+            Some(Running {
+                id,
+                live: Some((_, live)),
+                ..
+            }) if *id == arg.id => Arc::clone(live),
+            _ => {
+                return Err(ApiError(
+                    StatusCode::NOT_FOUND,
+                    "that load test is not running".into(),
+                ));
+            }
+        }
+    };
+    let receiver = live.lock().expect("live lock").follow();
+    Ok(ndjson(receiver, &arg.id))
 }
 
 #[derive(Deserialize)]
@@ -316,10 +446,10 @@ struct Id {
 }
 
 async fn cancel(State(state): Shared, Json(arg): Json<Id>) -> Json<Value> {
-    if let Some((id, cancel)) = state.load.running.lock().expect("load lock").as_ref()
-        && *id == arg.id
+    if let Some(running) = state.load.running.lock().expect("load lock").as_ref()
+        && running.id == arg.id
     {
-        cancel.cancel();
+        running.cancel.cancel();
     }
     Json(json!({}))
 }
@@ -422,6 +552,79 @@ mod tests {
             .unwrap()
             .collect();
         assert_eq!(kept.len(), 1);
+    }
+
+    async fn get(app: &Router, path: &str) -> (StatusCode, String) {
+        let response = app
+            .clone()
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_test_goes_on_without_its_page_and_can_be_followed_again() {
+        // Nothing listens on port 1; without fail-fast the test runs its time.
+        let (dir, app) = app("http://127.0.0.1:1/");
+        let request = Request::post("/load")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"vus": 2, "duration_s": 3, "fail_fast": false}"#,
+            ))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let id = response.headers()["x-load-id"].to_str().unwrap().to_owned();
+        // The page goes away.
+        drop(response);
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+
+        // The test is still running, and says which.
+        let (status, text) = get(&app, "/load/running").await;
+        assert_eq!(status, StatusCode::OK);
+        let running: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(running["id"], id.as_str(), "{text}");
+        // Another test cannot start meanwhile.
+        let (status, _) = call(&app, "/load", r#"{"vus": 1, "iterations": 1}"#).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+
+        // A page that comes back sees it from the start, to the end.
+        let (status, text) = call(&app, "/load/attach", &format!(r#"{{"id": "{id}"}}"#)).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        let events: Vec<Value> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(events[0]["event"], "start", "{text}");
+        let ticks = events.iter().filter(|e| e["event"] == "tick").count();
+        assert!(ticks >= 2, "the seconds it missed come again: {text}");
+        let report = &events.last().unwrap()["report"];
+        assert_eq!(events.last().unwrap()["event"], "finish", "{text}");
+        assert_eq!(report["series"].as_array().unwrap().len(), ticks);
+
+        // Once it has ended there is nothing to follow, and the report is kept.
+        let mut gone = false;
+        for _ in 0..40 {
+            let (_, text) = get(&app, "/load/running").await;
+            if text.trim() == "null" {
+                gone = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(gone);
+        let (status, _) = call(&app, "/load/attach", &format!(r#"{{"id": "{id}"}}"#)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(
+            std::fs::read_dir(dir.path().join(".getman/loads"))
+                .unwrap()
+                .count(),
+            1
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]

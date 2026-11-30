@@ -31,7 +31,14 @@ export type SavedTab =
   | { kind: "environments"; selected: string }
   | { kind: "runner"; target: string }
   | { kind: "stack" }
-  | { kind: "load"; target: string; form?: Partial<LoadForm>; running?: boolean };
+  | {
+      kind: "load";
+      target: string;
+      form?: Partial<LoadForm>;
+      running?: boolean;
+      /** The test it was running, to follow again. */
+      loadId?: string;
+    };
 
 export interface SavedSession {
   version: 2;

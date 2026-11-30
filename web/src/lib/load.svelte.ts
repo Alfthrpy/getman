@@ -6,8 +6,16 @@ import { loadArgs } from "./load";
 import { runTargets, planFor, refreshPlan } from "./plan";
 import { anyRunning } from "./stack";
 import { stack } from "./stack.svelte";
-import { confirmDialog, message, notify, promptDialog, ws, type LoadTab } from "./store.svelte";
-import type { LoadEvent, LoadListing } from "./types";
+import {
+  confirmDialog,
+  message,
+  notify,
+  promptDialog,
+  tabs,
+  ws,
+  type LoadTab,
+} from "./store.svelte";
+import type { LoadEvent, LoadListing, RunAbout } from "./types";
 
 export const pastLoads = $state({ list: [] as LoadListing[], loaded: false });
 
@@ -52,7 +60,15 @@ function take(tab: LoadTab, event: LoadEvent): boolean {
   }
 }
 
-async function run(tab: LoadTab, args: Parameters<typeof api.loadStart>[0]): Promise<void> {
+/** Opens the stream of a test's events; `onStart` hears the test's id. */
+type Open = (onEvent: (event: LoadEvent) => void, onStart: (id: string) => void) => Promise<void>;
+
+/**
+ * Shows a test in the tab as it goes, from whichever stream carries it.
+ * If the stream breaks while the test is still running, as when the
+ * connection drops, it is followed again from where the server has it.
+ */
+async function follow(tab: LoadTab, open: Open): Promise<void> {
   if (tab.running) return;
   tab.running = true;
   tab.error = "";
@@ -66,14 +82,25 @@ async function run(tab: LoadTab, args: Parameters<typeof api.loadStart>[0]): Pro
   tab.warnings = [];
   tab.shown = "";
   tab.tried = null;
+  tab.resume = "";
   let finished = false;
   let id = "";
   try {
-    await api.loadStart(
-      args,
+    await open(
       (event) => (finished = take(tab, event) || finished),
       (loadId) => (tab.loadId = id = loadId),
     );
+    // A broken stream is not an ended test: the server goes on without us.
+    for (let tries = 0; !finished && id && tries < 5; tries++) {
+      const there = await api.loadRunning().catch(() => null);
+      if (there?.id !== id) break;
+      tab.series = [];
+      await api.loadAttach(
+        id,
+        (event) => (finished = take(tab, event) || finished),
+        () => {},
+      );
+    }
     if (!finished) tab.error = "The connection ended before the test was done.";
     else if (tab.report) tab.shown = id;
   } catch (error) {
@@ -83,6 +110,57 @@ async function run(tab: LoadTab, args: Parameters<typeof api.loadStart>[0]): Pro
     tab.loadId = "";
     await refreshLoads();
   }
+}
+
+async function run(tab: LoadTab, args: LoadArgs): Promise<void> {
+  await follow(tab, (onEvent, onStart) => api.loadStart(args, onEvent, onStart));
+}
+
+/** Follows a test that is running on the server from its start: one this page started before it was reloaded, or another page did. */
+export async function attachLoad(tab: LoadTab, id: string): Promise<void> {
+  await follow(tab, async (onEvent, onStart) => {
+    onStart(id);
+    await api.loadAttach(id, onEvent, onStart);
+  });
+}
+
+/** Picks up the test a tab was running when the page went, if it still is. */
+export async function resumeLoad(tab: LoadTab): Promise<void> {
+  const id = tab.resume;
+  if (!id || tab.running) return;
+  tab.resume = "";
+  const there = await api.loadRunning().catch(() => null);
+  if (there?.id === id) {
+    await attachLoad(tab, id);
+    return;
+  }
+  tab.error = "This test ended while the page was away. What it measured is under Past tests.";
+  await refreshLoads();
+}
+
+/** Picks up every load test that was running when the page went. */
+export function resumeLoads(): void {
+  for (const tab of tabs.list) if (tab.kind === "load" && tab.resume) void resumeLoad(tab);
+}
+
+/** The test running on the server that no tab here is following, such as one another page started. */
+export const elsewhere = $state({ test: null as { id: string; about: RunAbout } | null });
+
+export async function checkElsewhere(): Promise<void> {
+  const there = await api.loadRunning().catch(() => null);
+  const known = tabs.list.some((t) => t.kind === "load" && t.running && t.loadId === there?.id);
+  elsewhere.test = there && !known ? there : null;
+}
+
+/** Stops the test running elsewhere. */
+export async function stopElsewhere(): Promise<void> {
+  if (!elsewhere.test) return;
+  try {
+    await api.loadCancel(elsewhere.test.id);
+  } catch (error) {
+    notify(message(error), "error");
+  }
+  elsewhere.test = null;
 }
 
 /** What the tab's form asks for, or says why it asks for nothing. */
@@ -148,6 +226,7 @@ export async function startLoad(tab: LoadTab): Promise<void> {
     );
   } catch (error) {
     tab.error = message(error);
+    void checkElsewhere();
   } finally {
     tab.starting = false;
   }
