@@ -36,6 +36,7 @@ import type {
   RunAbout,
   LoadFailure,
   LoadPoint,
+  LoadPlan,
   LoadReport,
   LoadRequestStats,
   LoadShape,
@@ -405,6 +406,13 @@ export interface LoadTab {
   shown: string;
   /** What a reopened past test covered; `null` for this tab's own. */
   reopened: RunAbout | null;
+  /** What the test would send and where, read before it starts. */
+  preflight: LoadPlan | null;
+  /** Why that could not be read. */
+  preflightError: string;
+  /** What one pass of the requests came back with, if it was tried. */
+  tried: LoadReport | null;
+  trying: boolean;
 }
 
 export type Tab = RequestTab | FolderTab | EnvironmentsTab | RunnerTab | StackTab | LoadTab;
@@ -989,6 +997,10 @@ function loadTab(target: string, form?: Partial<LoadForm>): LoadTab {
     error: "",
     shown: "",
     reopened: null,
+    preflight: null,
+    preflightError: "",
+    tried: null,
+    trying: false,
   };
 }
 

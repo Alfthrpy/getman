@@ -30,6 +30,8 @@ describe("load test form", () => {
         rate: null,
         cookies: true,
         thresholds: ["p95<300ms", "error_rate<1%"],
+        abort_on: [],
+        fail_fast: true,
       },
     });
     expect(thresholds({ ...form(), p95: "", errors: "", more: " rps>200 , max<2s," })).toEqual([
@@ -47,6 +49,9 @@ describe("load test form", () => {
       { duration: "4000" },
       { rampUp: "61" },
       { rate: "-1" },
+      { abortErrors: "0" },
+      { abortErrors: "101" },
+      { abortErrors: "lots" },
     ]) {
       expect(loadArgs({ ...form(), ...bad }, []), JSON.stringify(bad)).toHaveProperty("error");
     }
@@ -57,6 +62,17 @@ describe("load test form", () => {
       "getman load 'my folder' -e local --vus 50 --duration 60s --ramp-up 10s --rate 200 " +
         "--no-cookies -t 'p95<300ms' -t 'error_rate<1%'",
     );
+  });
+
+  it("can stop by itself", () => {
+    const stops = { ...form(), abortErrors: "20", failFast: false };
+    expect(loadArgs(stops, [])).toMatchObject({
+      args: { abort_on: ["error_rate>20%"], fail_fast: false },
+    });
+    expect(loadCommand(stops, [])).toContain("--abort-on 'error_rate>20%' --no-fail-fast");
+    expect(loadCommand(form(), [])).not.toContain("--abort-on");
+    expect(loadCommand(form(), [])).not.toContain("--no-fail-fast");
+    expect(optionsSummary(stops)).toContain("stops above 20% errors · goes on if all fail");
   });
 
   it("sums up the settings tucked away", () => {

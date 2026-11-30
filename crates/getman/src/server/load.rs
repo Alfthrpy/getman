@@ -53,6 +53,7 @@ pub(super) fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/load", post(start))
         .route("/load/plan", post(plan))
+        .route("/load/try", post(try_once))
         .route("/load/cancel", post(cancel))
         .route("/loads", get(list))
         .route("/loads/read", post(read))
@@ -78,6 +79,15 @@ struct LoadArg {
     cookies: bool,
     #[serde(default)]
     thresholds: Vec<Threshold>,
+    /// Conditions on a second of the test that end it when they hold for
+    /// `abort_for_s` in a row.
+    #[serde(default)]
+    abort_on: Vec<Threshold>,
+    #[serde(default)]
+    abort_for_s: Option<f64>,
+    /// Whether to stop when no request has succeeded in the first seconds.
+    #[serde(default = "yes")]
+    fail_fast: bool,
     /// Servers beyond this machine the person agreed to test.
     #[serde(default)]
     allow_hosts: Vec<String>,
@@ -111,6 +121,13 @@ fn options(state: &AppState, arg: LoadArg) -> Result<LoadOptions, ApiError> {
         rate: arg.rate,
         cookies: arg.cookies,
         thresholds: arg.thresholds,
+        abort_on: arg.abort_on,
+        abort_for: arg
+            .abort_for_s
+            .map(seconds)
+            .transpose()?
+            .unwrap_or(load::ABORT_FOR),
+        fail_fast: arg.fail_fast.then_some(load::FAIL_FAST),
         allow_hosts: arg.allow_hosts,
         secrets,
         ..LoadOptions::default()
@@ -123,13 +140,10 @@ async fn plan(State(state): Shared, Json(arg): Json<LoadArg>) -> ApiResult {
     Ok(Json(json!(load::plan(&state.executor, &options)?)))
 }
 
-/// Starts a test and streams its events as JSON lines. The test stops if
-/// the page stops listening: load nobody watches is load nobody can stop.
-async fn start(State(state): Shared, Json(arg): Json<LoadArg>) -> ApiResult<Response> {
-    let watch_stack = arg.watch_stack;
-    let mut options = options(&state, arg)?;
-    // Fail as a normal error before the stream starts.
-    let planned = load::plan(&state.executor, &options)?;
+/// Refuses a test that would send beyond this machine without the person
+/// having agreed to it.
+fn agreed(state: &AppState, options: &LoadOptions) -> Result<(), ApiError> {
+    let planned = load::plan(&state.executor, options)?;
     if let Some(target) = planned.targets.iter().find(|t| {
         !t.local
             && !options.allow_hosts.iter().any(|h| {
@@ -147,22 +161,56 @@ async fn start(State(state): Shared, Json(arg): Json<LoadArg>) -> ApiResult<Resp
             ),
         ));
     }
+    Ok(())
+}
+
+/// Takes the place of the one test that may run, or says who has it.
+fn claim(state: &AppState, id: &str, cancel: &Cancel) -> Result<Place, ApiError> {
+    let mut running = state.load.running.lock().expect("load lock");
+    if running.is_some() {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "a load test is already running".into(),
+        ));
+    }
+    *running = Some((id.to_owned(), cancel.clone()));
+    Ok(Place {
+        running: Arc::clone(&state.load.running),
+    })
+}
+
+/// Sends every request once, as one user, and answers with what came back.
+/// Nothing is kept: it is a look before the test, not a test.
+async fn try_once(State(state): Shared, Json(arg): Json<LoadArg>) -> ApiResult {
+    let mut options = options(&state, arg)?;
+    options.vus = 1;
+    options.iterations = Some(1);
+    options.duration = None;
+    options.ramp_up = Duration::ZERO;
+    options.rate = None;
+    options.thresholds.clear();
+    options.abort_on.clear();
+    options.fail_fast = None;
+    agreed(&state, &options)?;
+    let cancel = Cancel::new();
+    let _place = claim(&state, &getman_core::dynamic::uuid_v4(), &cancel)?;
+    let secrets = state.secrets(options.environment.as_deref());
+    let mut report = load::run(&state.executor, options, cancel, |_| {}).await?;
+    secrets.mask_load_report(&mut report);
+    Ok(Json(json!(report)))
+}
+
+/// Starts a test and streams its events as JSON lines. The test stops if
+/// the page stops listening: load nobody watches is load nobody can stop.
+async fn start(State(state): Shared, Json(arg): Json<LoadArg>) -> ApiResult<Response> {
+    let watch_stack = arg.watch_stack;
+    let mut options = options(&state, arg)?;
+    // Fail as a normal error before the stream starts.
+    agreed(&state, &options)?;
 
     let id = getman_core::dynamic::uuid_v4();
     let cancel = Cancel::new();
-    let place = {
-        let mut running = state.load.running.lock().expect("load lock");
-        if running.is_some() {
-            return Err(ApiError(
-                StatusCode::CONFLICT,
-                "a load test is already running".into(),
-            ));
-        }
-        *running = Some((id.clone(), cancel.clone()));
-        Place {
-            running: Arc::clone(&state.load.running),
-        }
-    };
+    let place = claim(&state, &id, &cancel)?;
     let about = About {
         workspace: state.workspace().name(),
         targets: options.targets.clone(),
@@ -345,6 +393,26 @@ mod tests {
             .unwrap()
             .collect();
         assert_eq!(kept.len(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn trying_once_sends_one_iteration_and_keeps_nothing() {
+        let (dir, router) = app("http://127.0.0.1:1/");
+        // Whatever the form says, it is one user and one pass.
+        let (status, text) = call(&router, "/load/try", r#"{"vus": 50, "duration_s": 60}"#).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        let report: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(report["total"]["requests"], 1, "{text}");
+        assert_eq!(report["total"]["failures"]["connect"], 1);
+        assert_eq!(report["shape"]["vus"], 1);
+        assert!(!dir.path().join(".getman/loads").exists());
+        // It does not leave the place taken.
+        let (status, _) = call(&router, "/load/try", r#"{"vus": 1}"#).await;
+        assert_eq!(status, StatusCode::OK);
+        // Other servers still need agreement.
+        let (_dir, remote) = app("http://api.getman.invalid/");
+        let (status, said) = call(&remote, "/load/try", r#"{"vus": 1}"#).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{said}");
     }
 
     #[tokio::test(flavor = "multi_thread")]

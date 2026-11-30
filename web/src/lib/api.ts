@@ -23,6 +23,7 @@ import type {
   LoadEvent,
   LoadListing,
   LoadPlan,
+  LoadReport,
   LocalState,
   MockServer,
   Node,
@@ -158,6 +159,11 @@ export interface LoadArgs {
   rate?: number | null;
   cookies?: boolean;
   thresholds?: string[];
+  /** Conditions on a second of the test that end it, such as `error_rate>20%`. */
+  abort_on?: string[];
+  abort_for_s?: number;
+  /** Whether to stop when no request has succeeded in the first seconds. */
+  fail_fast?: boolean;
   /** Servers beyond this machine the person agreed to test. */
   allow_hosts?: string[];
   /** Samples the stack's containers while the test runs. */
@@ -276,6 +282,8 @@ export const api = {
   /** Runs a load test; its figures arrive each second. Resolves when it ends. */
   loadStart: (args: LoadArgs, onEvent: (event: LoadEvent) => void, onStart: (id: string) => void) =>
     streamed("/load", args, onEvent, (headers) => onStart(headers.get("x-load-id") ?? "")),
+  /** Sends every request once, as one user, and answers with what came back. */
+  loadTry: (args: LoadArgs) => post<LoadReport>("/load/try", args),
   loadCancel: (id: string) => post("/load/cancel", { id }),
   loads: () => call<LoadListing[]>("GET", "/loads"),
   readLoad: (id: string) => post<StoredLoad>("/loads/read", { id }),

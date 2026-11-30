@@ -18,9 +18,11 @@
     loadTargets,
     pastLoads,
     refreshLoads,
+    refreshPreflight,
     reopenLoad,
     startLoad,
     stopLoad,
+    tryLoad,
   } from "../lib/load.svelte";
   import { planFor, refreshPlan } from "../lib/plan";
   import { runWhat } from "../lib/runs.svelte";
@@ -32,6 +34,7 @@
   import LoadErrors from "./LoadErrors.svelte";
   import LoadServices from "./LoadServices.svelte";
   import LoadSummary from "./LoadSummary.svelte";
+  import LoadTry from "./LoadTry.svelte";
   import RequestPlan from "./RequestPlan.svelte";
 
   let { tab }: { tab: LoadTab } = $props();
@@ -46,6 +49,18 @@
     void refreshLoads();
     void refreshContainers();
     untrack(() => (tab.plan = refreshPlan(tab.plan, planFor(ws.tree, tab.target))));
+  });
+
+  // What the test would send and where, read again as the choice changes.
+  $effect(() => {
+    void [
+      tab.target,
+      tab.form.environment,
+      tab.plan.map((item) => `${item.path}:${item.include}`).join(),
+    ];
+    if (tab.running) return;
+    const timer = setTimeout(() => void refreshPreflight(tab), 250);
+    return () => clearTimeout(timer);
   });
 
   const title = $derived(tab.target === "" ? ws.name : (findNode(tab.target)?.name ?? tab.target));
@@ -261,6 +276,33 @@
             bind:value={tab.form.more}
             disabled={tab.running}
           />
+        </label>
+        <label
+          title="Stops the test when more than this share of the requests in a second fail, for 5 seconds in a row"
+        >
+          <span class="bitmap">Stop early above</span>
+          <span class="unit">
+            <input
+              class="input short"
+              inputmode="decimal"
+              placeholder="Off"
+              bind:value={tab.form.abortErrors}
+              disabled={tab.running}
+            />
+            <span class="muted">% errors</span>
+          </span>
+        </label>
+        <label
+          class="toggle"
+          title="Hitting a server that is down shows nothing: the test stops after 5 seconds in which every request failed"
+        >
+          <input
+            type="checkbox"
+            class="check"
+            bind:checked={tab.form.failFast}
+            disabled={tab.running}
+          />
+          Stop if nothing succeeds
         </label>
         <label class="toggle" title="Each user keeps cookies of its own">
           <input
@@ -518,8 +560,51 @@
         <h2>Ready when you are</h2>
         <p>
           Many users send the ticked requests at once, with their checks and captures. Scripts do
-          not run. The same test from a terminal:
+          not run.
         </p>
+
+        {#if tab.preflight}
+          <section class="sends" aria-label="Where the requests go">
+            <h3 class="bitmap">This test sends to</h3>
+            <ul class="hosts">
+              {#each tab.preflight.targets as target (target.address)}
+                <li class:remote={!target.local}>
+                  <Icon name={target.local ? "globe" : "warning"} size={16} />
+                  <span class="mono">{target.address}</span>
+                  <span class="muted"
+                    >{target.local ? "this machine" : "another machine: you are asked first"}</span
+                  >
+                </li>
+              {/each}
+            </ul>
+            {#if tab.preflight.warnings.length}
+              <ul class="notes" aria-label="Warnings">
+                {#each tab.preflight.warnings as warning, i (i)}
+                  <li><Icon name="warning" size={16} /><span>{warning}</span></li>
+                {/each}
+              </ul>
+            {/if}
+          </section>
+        {:else if tab.preflightError}
+          <p class="error" role="alert">{tab.preflightError}</p>
+        {/if}
+
+        <div class="try">
+          <button
+            class="btn"
+            onclick={() => void tryLoad(tab)}
+            disabled={ticked === 0 || tab.trying || tab.starting}
+          >
+            <Icon name="play" />
+            {tab.trying ? "Sending…" : "Try one pass"}
+          </button>
+          <span class="muted">Sends each request once, as one user. Nothing is kept.</span>
+        </div>
+        {#if tab.tried}
+          <LoadTry report={tab.tried} onClose={() => (tab.tried = null)} />
+        {/if}
+
+        <p class="muted">The same test from a terminal:</p>
         <pre class="mono">{command}</pre>
       </div>
     {/if}
@@ -1150,9 +1235,9 @@
   /* Before a test: what it does, and the same test as a command. */
   .ready {
     display: grid;
-    justify-items: start;
+    justify-items: stretch;
     gap: var(--s3);
-    max-width: 640px;
+    max-width: 760px;
     padding: var(--s5) var(--s4);
     color: var(--on-surface-variant);
   }
@@ -1167,6 +1252,63 @@
   .ready p {
     margin: 0;
     max-width: 52ch;
+  }
+
+  .sends {
+    padding: var(--s3) var(--s4);
+    border-radius: var(--r-md);
+    background: var(--surface-container-low);
+  }
+
+  .sends h3 {
+    margin: 0 0 var(--s2);
+  }
+
+  .hosts,
+  .notes {
+    display: grid;
+    gap: var(--s1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .hosts li,
+  .notes li {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--s2);
+  }
+
+  .hosts li :global(.icon) {
+    color: var(--on-surface-variant);
+  }
+
+  .hosts li.remote :global(.icon),
+  .notes li :global(.icon) {
+    color: var(--warn);
+  }
+
+  .notes {
+    margin-top: var(--s2);
+    padding-top: var(--s2);
+    border-top: 1px solid var(--divider);
+    color: var(--on-surface);
+  }
+
+  .notes span {
+    overflow-wrap: anywhere;
+  }
+
+  .try {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s3);
+  }
+
+  .ready .error {
+    margin: 0;
   }
 
   .ready pre {

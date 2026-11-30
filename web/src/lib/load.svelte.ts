@@ -1,6 +1,6 @@
 // Starting, stopping and reopening load tests, and the list of past ones.
 
-import { api } from "./api";
+import { api, type LoadArgs } from "./api";
 import { loadArgs } from "./load";
 import { runTargets, planFor, refreshPlan } from "./plan";
 import { anyRunning } from "./stack";
@@ -64,6 +64,7 @@ async function run(tab: LoadTab, args: Parameters<typeof api.loadStart>[0]): Pro
   tab.reopened = null;
   tab.warnings = [];
   tab.shown = "";
+  tab.tried = null;
   let finished = false;
   let id = "";
   try {
@@ -83,45 +84,122 @@ async function run(tab: LoadTab, args: Parameters<typeof api.loadStart>[0]): Pro
   }
 }
 
-/** Starts the tab's test, asking first about servers beyond this machine. */
-export async function startLoad(tab: LoadTab): Promise<void> {
-  if (tab.running || tab.starting) return;
+/** What the tab's form asks for, or says why it asks for nothing. */
+function asked(tab: LoadTab): LoadArgs | null {
   tab.error = "";
   tab.plan = refreshPlan(tab.plan, planFor(ws.tree, tab.target));
   if (!tab.plan.some((item) => item.include)) {
     tab.error = "Tick at least one request to send.";
-    return;
+    return null;
   }
   const read = loadArgs(tab.form, loadTargets(tab));
   if ("error" in read) {
     tab.error = read.error;
-    return;
+    return null;
   }
-  const args = {
+  return {
     ...read.args,
     watch_stack: tab.form.watchStack && anyRunning(stack.containers),
   };
+}
+
+/**
+ * Goes on with `args` once the person has agreed to every server beyond
+ * this machine that they send to, asking first when there is one.
+ */
+async function agreeing(
+  args: LoadArgs,
+  ask: { title: string; body: (servers: string) => string; confirm: string },
+  go: (args: LoadArgs) => void,
+): Promise<void> {
+  const plan = await api.loadPlan(args);
+  const remote = plan.targets.filter((t) => !t.local).map((t) => t.address);
+  if (remote.length === 0) {
+    go(args);
+    return;
+  }
+  confirmDialog({
+    title: ask.title,
+    body: ask.body(remote.join(", ")),
+    confirm: ask.confirm,
+    danger: true,
+    onConfirm: () => go({ ...args, allow_hosts: remote }),
+  });
+}
+
+/** Starts the tab's test, asking first about servers beyond this machine. */
+export async function startLoad(tab: LoadTab): Promise<void> {
+  if (tab.running || tab.starting) return;
+  const args = asked(tab);
+  if (!args) return;
   tab.starting = true;
   try {
-    const plan = await api.loadPlan(args);
-    const remote = plan.targets.filter((t) => !t.local).map((t) => t.address);
-    if (remote.length === 0) {
-      void run(tab, args);
-      return;
-    }
-    confirmDialog({
-      title: "Load test another machine?",
-      body:
-        `This test sends heavy traffic to ${remote.join(", ")}. Only test servers you are ` +
-        "allowed to: it can slow them down or take them offline for others.",
-      confirm: "Start the test",
-      danger: true,
-      onConfirm: () => void run(tab, { ...args, allow_hosts: remote }),
-    });
+    await agreeing(
+      args,
+      {
+        title: "Load test another machine?",
+        body: (servers) =>
+          `This test sends heavy traffic to ${servers}. Only test servers you are ` +
+          "allowed to: it can slow them down or take them offline for others.",
+        confirm: "Start the test",
+      },
+      (agreed) => void run(tab, agreed),
+    );
   } catch (error) {
     tab.error = message(error);
   } finally {
     tab.starting = false;
+  }
+}
+
+/**
+ * Sends every request once, as one user, before the test: to see that the
+ * addresses, variables and logins work. Nothing is kept.
+ */
+export async function tryLoad(tab: LoadTab): Promise<void> {
+  if (tab.running || tab.starting || tab.trying) return;
+  const args = asked(tab);
+  if (!args) return;
+  const go = async (agreed: LoadArgs) => {
+    tab.trying = true;
+    try {
+      tab.tried = await api.loadTry(agreed);
+    } catch (error) {
+      tab.error = message(error);
+    } finally {
+      tab.trying = false;
+    }
+  };
+  try {
+    await agreeing(
+      args,
+      {
+        title: "Send to another machine?",
+        body: (servers) => `Each request is sent once to ${servers}, which is not on this machine.`,
+        confirm: "Send once",
+      },
+      (agreed) => void go(agreed),
+    );
+  } catch (error) {
+    tab.error = message(error);
+  }
+}
+
+/** Reads what the tab's test would send and where, without sending it. */
+export async function refreshPreflight(tab: LoadTab): Promise<void> {
+  if (tab.plan.every((item) => !item.include)) {
+    tab.preflight = null;
+    tab.preflightError = "";
+    return;
+  }
+  const read = loadArgs(tab.form, loadTargets(tab));
+  if ("error" in read) return;
+  try {
+    tab.preflight = await api.loadPlan(read.args);
+    tab.preflightError = "";
+  } catch (error) {
+    tab.preflight = null;
+    tab.preflightError = message(error);
   }
 }
 

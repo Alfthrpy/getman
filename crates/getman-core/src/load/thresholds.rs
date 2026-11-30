@@ -5,7 +5,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::stats::Totals;
+use super::stats::{Point, Totals};
 use crate::error::{Error, Result};
 
 /// What a threshold looks at.
@@ -157,6 +157,36 @@ impl<'de> Deserialize<'de> for Threshold {
 }
 
 impl Threshold {
+    /// Whether `actual` is on the right side of the value.
+    pub(super) fn holds(&self, actual: f64) -> bool {
+        match self.operator {
+            "<" => actual < self.value,
+            "<=" => actual <= self.value,
+            ">" => actual > self.value,
+            _ => actual >= self.value,
+        }
+    }
+
+    /// What the metric was in one second of the test; `None` when no
+    /// request finished in it.
+    pub(super) fn of_point(&self, point: &Point) -> Option<f64> {
+        if point.requests == 0 {
+            return None;
+        }
+        let latency = point.latency;
+        Some(match self.metric {
+            Metric::P50 => latency.p50,
+            Metric::P90 => latency.p90,
+            Metric::P95 => latency.p95,
+            Metric::P99 => latency.p99,
+            Metric::Max => latency.max,
+            Metric::Mean => latency.mean,
+            #[allow(clippy::cast_precision_loss)]
+            Metric::ErrorRate => point.failed as f64 * 100.0 / point.requests as f64,
+            Metric::Rps => point.rps,
+        })
+    }
+
     /// Whether the totals meet it. Without a single request, nothing is
     /// met: a test that measured nothing has shown nothing.
     pub fn evaluate(&self, totals: &Totals) -> ThresholdResult {
@@ -171,12 +201,7 @@ impl Threshold {
             Metric::ErrorRate => totals.error_rate,
             Metric::Rps => totals.rps,
         });
-        let passed = actual.is_some_and(|actual| match self.operator {
-            "<" => actual < self.value,
-            "<=" => actual <= self.value,
-            ">" => actual > self.value,
-            _ => actual >= self.value,
-        });
+        let passed = actual.is_some_and(|actual| self.holds(actual));
         ThresholdResult {
             threshold: self.to_string(),
             actual,

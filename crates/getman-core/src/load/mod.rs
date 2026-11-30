@@ -12,6 +12,7 @@
 //! [`LoadOptions::allow_hosts`] names, redirects included.
 
 mod engine;
+mod guard;
 mod plan;
 mod stats;
 #[cfg(test)]
@@ -31,6 +32,7 @@ use crate::execute::{Cancel, Executor};
 use crate::model::{Settings, Vars};
 use crate::runner::RunItem;
 
+pub use guard::{ABORT_FOR, FAIL_FAST};
 pub use plan::{Plan, Target};
 pub use stats::{
     FailureGroup, FailureKind, Failures, Latency, Point, RequestStats, ServiceSample, Totals,
@@ -75,6 +77,14 @@ pub struct LoadOptions {
     pub cookies: bool,
     /// What the totals must meet.
     pub thresholds: Vec<Threshold>,
+    /// End the test when no request has succeeded after this long, since
+    /// a server that is down shows nothing by being hit. `None` goes on.
+    pub fail_fast: Option<Duration>,
+    /// Conditions on a second of the test that end it once they have held
+    /// for [`LoadOptions::abort_for`], such as `error_rate>20%`.
+    pub abort_on: Vec<Threshold>,
+    /// How long an abort condition must hold, in whole seconds.
+    pub abort_for: Duration,
     /// Transport settings that override every file's.
     pub settings: Settings,
     /// Servers beyond this machine that may be sent to, as `host` or
@@ -102,6 +112,9 @@ impl Default for LoadOptions {
             rate: None,
             cookies: true,
             thresholds: Vec::new(),
+            fail_fast: Some(FAIL_FAST),
+            abort_on: Vec::new(),
+            abort_for: ABORT_FOR,
             settings: Settings::default(),
             allow_hosts: Vec::new(),
             secrets: Vec::new(),
@@ -139,6 +152,9 @@ impl LoadOptions {
         }
         if self.ramp_up > limit {
             return invalid("the ramp-up is longer than the test".into());
+        }
+        if !self.abort_on.is_empty() && self.abort_for < Duration::from_secs(1) {
+            return invalid("an abort rule must hold for at least a second".into());
         }
         if let Some(rate) = self.rate
             && !(rate > 0.0 && rate <= MAX_RATE)
@@ -312,6 +328,8 @@ pub async fn run(
     let mut series = Vec::new();
     let mut last = shared.start;
     let mut crashed = 0_usize;
+    let mut guard = guard::Guard::new(&shared.options);
+    let mut ended_by = None;
     loop {
         let ended = tokio::select! {
             _ = ticker.tick() => false,
@@ -353,12 +371,22 @@ pub async fn run(
         };
         last = now;
         series.push(point.clone());
+        let why = if ended || ended_by.is_some() {
+            None
+        } else {
+            guard.watch(&point, &total)
+        };
         on_event(LoadEvent::Tick {
             point,
             total: Box::new(total),
             per_request,
             failures,
         });
+        if let Some(why) = why {
+            // The users stop at once; the loop ends when the last one has.
+            ended_by = Some(why);
+            shared.cancel.cancel();
+        }
         if ended {
             break;
         }
@@ -407,7 +435,7 @@ pub async fn run(
         failures: collector.failures(),
         other_failures: collector.ungrouped(),
         passed: met && !cancelled && crashed == 0,
-        stopped: cancelled.then(|| "cancelled".into()),
+        stopped: ended_by.or_else(|| cancelled.then(|| "cancelled".into())),
         total,
         thresholds,
         warnings,

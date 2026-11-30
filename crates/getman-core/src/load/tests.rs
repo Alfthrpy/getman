@@ -561,8 +561,128 @@ fn options_that_cannot_run_are_refused() {
             ramp_up: Duration::from_secs(31),
             ..base()
         },
+        LoadOptions {
+            abort_on: vec!["error_rate>5%".parse().unwrap()],
+            abort_for: Duration::ZERO,
+            ..base()
+        },
     ] {
         assert!(options.check().is_err(), "{options:?}");
     }
     assert!(base().check().is_ok());
+}
+
+fn second(at: f64, requests: u64, failed: u64) -> Point {
+    Point {
+        at,
+        requests,
+        failed,
+        ..Point::default()
+    }
+}
+
+#[test]
+fn an_abort_rule_must_hold_in_a_row() {
+    let options = LoadOptions {
+        abort_on: vec!["error_rate>50%".parse().unwrap()],
+        abort_for: Duration::from_secs(3),
+        fail_fast: None,
+        ..LoadOptions::default()
+    };
+    let mut guard = guard::Guard::new(&options);
+    let totals = Totals::default();
+    assert!(guard.watch(&second(1.0, 10, 9), &totals).is_none());
+    assert!(guard.watch(&second(2.0, 10, 9), &totals).is_none());
+    // A good second starts the count again.
+    assert!(guard.watch(&second(3.0, 10, 1), &totals).is_none());
+    assert!(guard.watch(&second(4.0, 10, 9), &totals).is_none());
+    // A second in which nothing finished neither adds nor ends the streak.
+    assert!(guard.watch(&second(5.0, 0, 0), &totals).is_none());
+    assert!(guard.watch(&second(6.0, 10, 9), &totals).is_none());
+    let why = guard.watch(&second(7.0, 10, 9), &totals);
+    assert_eq!(why.as_deref(), Some("error_rate>50% for 3 s"));
+}
+
+#[test]
+fn a_test_where_nothing_succeeds_ends_itself() {
+    let options = LoadOptions::default();
+    let mut guard = guard::Guard::new(&options);
+    let all_failed = Totals {
+        requests: 40,
+        failed: 40,
+        ..Totals::default()
+    };
+    // Too early to say.
+    assert!(guard.watch(&second(4.0, 10, 10), &all_failed).is_none());
+    let why = guard.watch(&second(5.0, 10, 10), &all_failed).unwrap();
+    assert!(why.contains("every one of 40 requests failed"), "{why}");
+    // One success is enough to go on, and so is nothing having finished.
+    let some = Totals {
+        requests: 40,
+        failed: 39,
+        ..Totals::default()
+    };
+    assert!(guard.watch(&second(9.0, 10, 9), &some).is_none());
+    assert!(
+        guard
+            .watch(&second(9.0, 0, 0), &Totals::default())
+            .is_none()
+    );
+    // And it can be turned off.
+    let keep_going = LoadOptions {
+        fail_fast: None,
+        ..LoadOptions::default()
+    };
+    let mut guard = guard::Guard::new(&keep_going);
+    assert!(guard.watch(&second(30.0, 10, 10), &all_failed).is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_is_down_is_not_hit_to_the_end() {
+    let (_dir, executor) = setup("");
+    // Nothing listens on port 1.
+    add(&executor, "dead", &request("http://127.0.0.1:1/", &[]));
+    let started = std::time::Instant::now();
+    let report = test(
+        &executor,
+        LoadOptions {
+            vus: 2,
+            duration: Some(Duration::from_secs(60)),
+            fail_fast: Some(Duration::from_secs(1)),
+            ..LoadOptions::default()
+        },
+    )
+    .await;
+    assert!(started.elapsed() < Duration::from_secs(8), "{report:#?}");
+    let why = report.stopped.as_deref().unwrap_or_default();
+    assert!(why.contains("every one of"), "{report:#?}");
+    assert!(!report.passed);
+    assert_eq!(report.total.failed, report.total.requests);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_abort_rule_ends_a_test_that_goes_wrong() {
+    let server = test_server::spawn().await;
+    let (_dir, executor) = setup(&server.url(""));
+    add(&executor, "bad", &request("{{base}}/status/500", &[]));
+    let started = std::time::Instant::now();
+    let report = test(
+        &executor,
+        LoadOptions {
+            vus: 2,
+            duration: Some(Duration::from_secs(60)),
+            fail_fast: None,
+            abort_on: vec!["error_rate>50%".parse().unwrap()],
+            abort_for: Duration::from_secs(2),
+            ..LoadOptions::default()
+        },
+    )
+    .await;
+    assert!(started.elapsed() < Duration::from_secs(10), "{report:#?}");
+    assert_eq!(
+        report.stopped.as_deref(),
+        Some("error_rate>50% for 2 s"),
+        "{report:#?}"
+    );
+    assert!(!report.passed);
 }

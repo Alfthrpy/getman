@@ -244,6 +244,9 @@ test runs and what fails.
 | `--rate PER_SECOND` | Iterations to start a second |
 | `--no-cookies` | Keep no cookies; otherwise each user keeps its own |
 | `-t`, `--threshold EXPR` | What the test must meet, such as `p95<300ms`. Repeat for more |
+| `--abort-on EXPR` | End the test when this holds, in each second of it, for `--abort-for` in a row, such as `error_rate>20%` or `p95>2s`. Repeat for more |
+| `--abort-for TIME` | How long an `--abort-on` condition must hold. 5 s unless given |
+| `--no-fail-fast` | Go on even when no request has succeeded. Otherwise a test stops after 5 seconds in which every request failed |
 | `--allow-host HOST` | A server beyond this machine that may be tested. Repeat for more |
 | `--stack` | Start the stack for the test if it is not running, stop it afterwards, and report its usage |
 | `-y`, `--yes` | With `--stack`: start without asking |

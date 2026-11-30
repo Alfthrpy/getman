@@ -19,6 +19,10 @@ export interface LoadForm {
   /** Further thresholds, separated by commas. */
   more: string;
   watchStack: boolean;
+  /** Stop the test when more than this percentage of a second's requests fail, for 5 seconds. */
+  abortErrors: string;
+  /** Stop when no request has succeeded in the first seconds. */
+  failFast: boolean;
 }
 
 export function newForm(environment: string): LoadForm {
@@ -33,6 +37,8 @@ export function newForm(environment: string): LoadForm {
     errors: "1",
     more: "",
     watchStack: true,
+    abortErrors: "",
+    failFast: true,
   };
 }
 
@@ -66,6 +72,10 @@ export function loadArgs(
   if (rate !== null && !(rate > 0 && rate <= 100000)) {
     return { error: "Rate must be above 0, or empty for no limit." };
   }
+  const abort = number(form.abortErrors);
+  if (abort !== null && !(abort > 0 && abort <= 100)) {
+    return { error: "Stop above must be a percentage above 0, up to 100, or empty." };
+  }
   return {
     args: {
       targets,
@@ -76,6 +86,8 @@ export function loadArgs(
       rate,
       cookies: form.cookies,
       thresholds: thresholds(form),
+      abort_on: abort === null ? [] : [`error_rate>${abort}%`],
+      fail_fast: form.failFast,
     },
   };
 }
@@ -99,6 +111,8 @@ export function loadCommand(form: LoadForm, targets: string[]): string {
     flag("--rate", form.rate),
     form.cookies ? "" : "--no-cookies",
     ...thresholds(form).map((t) => `-t ${quoted(t)}`),
+    form.abortErrors.trim() ? `--abort-on ${quoted(`error_rate>${form.abortErrors.trim()}%`)}` : "",
+    form.failFast ? "" : "--no-fail-fast",
   ]
     .filter(Boolean)
     .join(" ");
@@ -135,6 +149,8 @@ export function optionsSummary(form: LoadForm): string {
     Number(form.rampUp) > 0 ? `ramp-up ${form.rampUp.trim()} s` : "",
     form.rate.trim() ? `${form.rate.trim()}/s` : "",
     ...thresholds(form),
+    form.abortErrors.trim() ? `stops above ${form.abortErrors.trim()}% errors` : "",
+    form.failFast ? "" : "goes on if all fail",
     form.cookies ? "" : "no cookies",
   ]
     .filter(Boolean)

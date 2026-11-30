@@ -118,6 +118,20 @@ pub(crate) struct LoadArgs {
     #[arg(long = "threshold", short = 't', value_name = "EXPR", value_parser = parse_threshold)]
     pub(crate) thresholds: Vec<Threshold>,
 
+    /// End the test when this holds for --abort-for in a row, judged on each
+    /// second of it: error_rate>20%, p95>2s. Repeat for more.
+    #[arg(long = "abort-on", value_name = "EXPR", value_parser = parse_threshold)]
+    pub(crate) abort_on: Vec<Threshold>,
+
+    /// How long an --abort-on condition must hold. 5s unless given.
+    #[arg(long, value_name = "TIME", value_parser = parse_duration)]
+    pub(crate) abort_for: Option<std::time::Duration>,
+
+    /// Go on to the end even when no request has succeeded. Otherwise a test
+    /// stops after 5 seconds in which every request failed.
+    #[arg(long)]
+    pub(crate) no_fail_fast: bool,
+
     /// A server beyond this machine that may be load tested, as host or
     /// host:port. Repeat for more.
     #[arg(long = "allow-host", value_name = "HOST")]

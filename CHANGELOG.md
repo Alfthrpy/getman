@@ -19,6 +19,12 @@ All notable changes to Getman are listed here. The format follows
   starting a stack that is new to this machine or has changed.
   `getman load --stack` and the Load test view show what each service used.
   See [Stacks](docs/stack.md).
+- Load tests stop by themselves when no request has succeeded in the first
+  5 seconds (`--no-fail-fast` turns this off), and `--abort-on` and
+  `--abort-for` end a test when a condition such as `error_rate>20%` holds
+  for a while. The Load test view reads what a test sends and where before
+  it starts, and **Try one pass** sends each request once to see that they
+  work.
 
 ## [0.4.0] - 2026-11-15
 

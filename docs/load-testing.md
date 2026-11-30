@@ -15,9 +15,16 @@ getman load checkout --stack                    # with the stack running around 
 ```
 
 In the UI, choose **Load test** from a folder or request's menu, or **Load
-test the workspace** in the command palette. Ramp-up, rate, thresholds and
-cookies are under **Options**, and **Copy command** gives the same test for
-a terminal. Above the tabs are the verdict and the main figures.
+test the workspace** in the command palette. Ramp-up, rate, thresholds,
+when to stop early and cookies are under **Options**, and **Copy command**
+gives the same test for a terminal. Above the tabs are the verdict and the
+main figures.
+
+Before you start, the view says which servers the test sends to and what
+will not work as a run does, such as a variable with no value. **Try one
+pass** sends each request once, as one user, and shows how each went and,
+for those that failed, what was sent and what the server said. Nothing is
+kept.
 
 | Tab | |
 | --- | --- |
@@ -66,6 +73,22 @@ When the time is up, no new request starts, and those under way may
 finish. <kbd>Ctrl</kbd> <kbd>C</kbd>, or **Stop** in the UI, ends the test
 at once with a report of what was measured. Closing or reloading the page
 stops a test started from the UI.
+
+### Stopping by itself
+
+A server that is down shows nothing by being hit, so a test stops after 5
+seconds in which every request failed, with that as its reason and exit
+status 1. `--no-fail-fast` (**Stop if nothing succeeds** in the UI) turns
+this off, for a test that sends requests meant to be refused. One request
+that succeeds is enough to go on.
+
+`--abort-on` ends a test that goes wrong without waiting for its time:
+`--abort-on 'error_rate>20%'` stops it when more than a fifth of the
+requests in a second fail, five seconds in a row (`--abort-for` changes
+this; **Stop early above** in the UI). It reads each second of the test
+with the thresholds' notation, so `p95>2s` works too. A second in which no
+request finished neither counts nor starts the count again. A test stopped
+this way did not pass.
 
 ### Without a rate, and with one
 

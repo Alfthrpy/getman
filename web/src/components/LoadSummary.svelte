@@ -38,7 +38,10 @@
       if (!total) return "Starting the users…";
       const phase = phaseOf(elapsed, tab.shape?.ramp_up_s ?? 0, planned);
       const left = planned ? ` · ${Math.max(0, Math.ceil(planned - elapsed))} s left` : "";
-      return `${phase} · ${last?.vus ?? 0} of ${tab.shape?.vus ?? "?"} users busy${left}`;
+      const nothing = total.requests > 0 && total.failed === total.requests;
+      return `${phase} · ${last?.vus ?? 0} of ${tab.shape?.vus ?? "?"} users busy${left}${
+        nothing ? " · nothing has succeeded yet" : ""
+      }`;
     }
     const took = `${Math.round(report.elapsed_s * 10) / 10} s · ${report.shape.vus} users${
       report.shape.rate ? ` · ${report.shape.rate}/s` : ""
