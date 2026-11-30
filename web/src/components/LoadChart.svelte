@@ -2,7 +2,7 @@
   // A line chart over the seconds of a load test. The charts of a test
   // share one cursor, so a peak in one can be read against the others.
   import { untrack } from "svelte";
-  import { alignTo, blend, linePath, nearest, niceMax, ticks } from "../lib/chart";
+  import { linePath, nearest, niceMax, ticks, valueAt } from "../lib/chart";
 
   interface Series {
     label: string;
@@ -58,85 +58,80 @@
       show the same second in their captions, without a tooltip each. */
   let active = $state(false);
 
-  /** The top the values call for: where the axis is going. */
-  const goal = $derived(
-    max ??
-      niceMax(
-        Math.max(limit?.value ?? 0, ...series.flatMap((s) => s.values.map((v) => v ?? 0))) * 1.05,
-      ),
+  /** The second of the newest reading, where the data ends. */
+  const latest = $derived(seconds.at(-1) ?? 0);
+
+  // A running chart plays its readings back a moment late, at the speed of
+  // time. What lies behind the drawn end never changes, and the end moves
+  // on steadily instead of in a step each time a reading comes. Staying
+  // over a second behind means the reading after the drawn end is already
+  // known, so the curve there is final: nothing is ever redrawn. `head` is
+  // the second drawn up to; Infinity draws everything.
+  const LAG = 1.3;
+  const NEAREST = 1.05;
+  const FARTHEST = 3.2;
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let head = $state(untrack(() => (live && !reduced ? (seconds.at(-1) ?? 0) - LAG : Infinity)));
+
+  /** How many readings are drawn. */
+  const count = $derived(
+    head === Infinity ? seconds.length : seconds.filter((t) => t <= head).length,
   );
-
-  // What is drawn trails what was measured by under a second and eases
-  // toward it, so a new point grows out of the end of the line instead of
-  // appearing, and a smoothed curve settles instead of jumping. A new
-  // reading arriving mid-way starts from where the drawing is, never from
-  // where it was meant to be, so nothing ever jumps.
-  let drawnSeconds = $state(untrack(() => seconds.slice()));
-  let drawnValues = $state(untrack(() => series.map((s) => s.values.slice())));
+  const lead = $derived((series.find((s) => s.style === "main") ?? series[0])?.values ?? []);
+  /** The highest value drawn, so the axis fits what is on show and not what is still to come. */
+  const peak = $derived.by(() => {
+    let high = limit?.value ?? 0;
+    for (const line of series) {
+      for (let i = 0; i < count; i++) high = Math.max(high, line.values[i] ?? 0);
+      high = Math.max(high, valueAt(line.values, seconds, head) ?? 0);
+    }
+    return high;
+  });
+  /** The top the drawn values call for: where the axis is going. */
+  const goal = $derived(max ?? niceMax(peak * 1.05));
   let drawnTop = $state(untrack(() => goal));
-  let frame = 0;
-  let updated = 0;
 
+  let frame = 0;
   $effect(() => {
-    const toSeconds = seconds.slice();
-    const toValues = series.map((s) => s.values.slice());
-    const toTop = goal;
     const running = live;
-    untrack(() => {
-      cancelAnimationFrame(frame);
-      const now = performance.now();
-      const gap = now - updated;
-      updated = now;
-      const still =
-        !running ||
-        drawnSeconds.length === 0 ||
-        toSeconds.length === 0 ||
-        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      if (still) {
-        drawnSeconds = toSeconds;
-        drawnValues = toValues;
-        drawnTop = toTop;
+    if (reduced || (!running && untrack(() => head === Infinity))) return;
+    let before = performance.now();
+    frame = requestAnimationFrame(function step(now) {
+      const dt = Math.min((now - before) / 1000, 0.1);
+      before = now;
+      let at = head === Infinity ? latest - LAG : head;
+      if (running) at = Math.min(Math.max(at + dt, latest - FARTHEST), latest - NEAREST);
+      else at += dt;
+      if (!running && at >= latest) {
+        head = Infinity;
         return;
       }
-      // About as long as readings take to come, so there is always motion.
-      const duration = Math.min(Math.max(gap, 300), 1500);
-      const fromSeconds = alignTo(drawnSeconds, toSeconds.length);
-      const fromValues = toValues.map((values, k) =>
-        alignTo(drawnValues[k] ?? values, values.length),
-      );
-      const fromTop = drawnTop;
-      const begun = now;
-      frame = requestAnimationFrame(function step(at) {
-        const t = Math.min((at - begun) / duration, 1);
-        drawnSeconds = blend(fromSeconds, toSeconds, t) as number[];
-        drawnValues = toValues.map((values, k) => blend(fromValues[k] ?? values, values, t));
-        drawnTop = fromTop + (toTop - fromTop) * t;
-        if (t < 1) frame = requestAnimationFrame(step);
-      });
+      head = at;
+      // The axis eases to a new top instead of stepping to it.
+      const gap = goal - drawnTop;
+      drawnTop = Math.abs(gap) < goal * 1e-3 ? goal : drawnTop + gap * (1 - Math.exp(-dt / 0.15));
+      frame = requestAnimationFrame(step);
     });
     return () => cancelAnimationFrame(frame);
   });
+  $effect(() => {
+    if (head === Infinity) drawnTop = goal;
+  });
 
-  /** The lines as drawn, which the tooltip does not use: it reads the measured values. */
-  const drawn = $derived(
-    series.map((line, k) => ({ ...line, values: drawnValues[k] ?? line.values })),
-  );
-  const first = $derived(drawnSeconds[0] ?? 0);
-  const last = $derived(Math.max(until ?? 0, drawnSeconds.at(-1) ?? 0));
+  const first = $derived(seconds[0] ?? 0);
+  const last = $derived(Math.max(until ?? 0, head === Infinity ? latest : head));
   const span = $derived(Math.max(last - first, 1));
-  const x = (i: number) =>
-    LEFT + (((drawnSeconds[i] ?? 0) - first) / span) * (width - LEFT - RIGHT);
+  const place = (second: number) => LEFT + ((second - first) / span) * (width - LEFT - RIGHT);
+  const x = (i: number) => place(seconds[i] ?? 0);
   const y = (value: number) => TOP + (1 - value / drawnTop) * (height - TOP - BOTTOM);
-  const shown = $derived(cursor >= 0 && cursor < seconds.length ? cursor : -1);
+  const shown = $derived(cursor >= 0 && cursor < count ? cursor : -1);
   /** The tooltip sits on the side of the cursor with more room. */
   const flipped = $derived(shown >= 0 && x(shown) > width / 2);
 
-  const lead = $derived((drawn.find((s) => s.style === "main") ?? drawn[0])?.values ?? []);
-  /** The newest value of the main line, where the pulse sits. */
-  const newest = $derived.by(() => {
-    for (let i = lead.length - 1; i >= 0; i--) if (lead[i] !== null) return i;
-    return -1;
-  });
+  /** How far across the drawing reaches. */
+  const clipTo = $derived(head === Infinity ? width : place(head));
+  /** Where the drawn end of the main line is, while the chart plays. */
+  const tip = $derived(head === Infinity ? null : valueAt(lead, seconds, head));
   /** The ground under the main line, when it has no gaps. */
   const ground = $derived(
     area && lead.length > 1 && lead.every((v) => v !== null)
@@ -153,13 +148,13 @@
     active = true;
     const left = (event.currentTarget as Element).getBoundingClientRect().left;
     cursor = nearest(
-      seconds.map((_, i) => x(i)),
+      seconds.slice(0, count).map((_, i) => x(i)),
       event.clientX - left,
     );
   }
 
   function keys(event: KeyboardEvent): void {
-    const end = seconds.length - 1;
+    const end = count - 1;
     const from = shown >= 0 ? shown : end;
     const to =
       event.key === "ArrowLeft"
@@ -241,25 +236,31 @@
       {#if limit}
         <line x1={LEFT} x2={width - RIGHT} y1={y(limit.value)} y2={y(limit.value)} class="limit" />
       {/if}
-      {#if ground}
-        <defs>
-          <linearGradient id="{uid}-ground" x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0" class="ground-top" />
-            <stop offset="1" class="ground-bottom" />
-          </linearGradient>
-        </defs>
-        <path d={ground} style:fill="url(#{uid}-ground)" class="ground" />
-      {/if}
-      {#each drawn as line (line.label)}
-        <path d={linePath(line.values, x, y)} class={line.style} />
-      {/each}
-      {#if live && newest >= 0}
-        {@const at = lead[newest] ?? 0}
-        <circle cx={x(newest)} cy={y(at)} r="3.5" class="beat" />
+      <defs>
+        <clipPath id="{uid}-clip">
+          <rect x={LEFT - 8} y={0} width={Math.max(0, clipTo - LEFT + 8)} {height} />
+        </clipPath>
+      </defs>
+      <g clip-path={head === Infinity ? undefined : `url(#${uid}-clip)`}>
+        {#if ground}
+          <defs>
+            <linearGradient id="{uid}-ground" x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0" class="ground-top" />
+              <stop offset="1" class="ground-bottom" />
+            </linearGradient>
+          </defs>
+          <path d={ground} style:fill="url(#{uid}-ground)" class="ground" />
+        {/if}
+        {#each series as line (line.label)}
+          <path d={linePath(line.values, x, y)} class={line.style} />
+        {/each}
+      </g>
+      {#if tip !== null}
+        <circle cx={place(head)} cy={y(tip)} r="3.5" class="beat" />
       {/if}
       {#if shown >= 0}
         <line x1={x(shown)} x2={x(shown)} y1={TOP} y2={height - BOTTOM} class="cursor" />
-        {#each drawn as line (line.label)}
+        {#each series as line (line.label)}
           {@const value = line.values[shown]}
           {#if value !== null && value !== undefined}
             <circle cx={x(shown)} cy={y(value)} r="4" class="dot {line.style}" />

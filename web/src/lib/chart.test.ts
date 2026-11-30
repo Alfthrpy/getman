@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alignTo, blend, linePath, nearest, niceMax, smoothed, ticks } from "./chart";
+import { linePath, nearest, niceMax, smoothed, ticks, valueAt } from "./chart";
 
 const same = (v: number) => v;
 
@@ -16,11 +16,17 @@ describe("chart", () => {
     expect(ticks(0.5, 2)).toEqual([0, 0.25, 0.5]);
   });
 
-  it("averages neighbors and leaves gaps alone", () => {
-    expect(smoothed([2, 4, 6], 3)).toEqual([3, 4, 5]);
-    expect(smoothed([10, 0, 10, 0, 10], 5)[2]).toBe(6);
-    expect(smoothed([4, null, 8], 3)).toEqual([4, null, 8]);
+  it("averages the values before and leaves gaps alone", () => {
+    expect(smoothed([2, 4, 6], 3)).toEqual([2, 3, 4]);
+    expect(smoothed([10, 0, 10, 0, 10], 5)[4]).toBe(6);
+    expect(smoothed([4, null, null, null, 8], 3)).toEqual([4, null, null, null, 8]);
     expect(smoothed([], 5)).toEqual([]);
+  });
+
+  it("never changes a value once it is there", () => {
+    const values = [5, 1, 9, 3, 7, 2, 8];
+    const early = smoothed(values.slice(0, 5));
+    expect(smoothed(values).slice(0, 5)).toEqual(early);
   });
 
   it("draws a curve broken where nothing was measured", () => {
@@ -44,22 +50,34 @@ describe("chart", () => {
   });
 });
 
-describe("alignTo", () => {
-  it("lets a new place start where the line ended", () => {
-    expect(alignTo([1, 2], 4)).toEqual([1, 2, 2, 2]);
-    expect(alignTo([1, 2, 3], 2)).toEqual([1, 2]);
-    expect(alignTo<number>([], 0)).toEqual([]);
-  });
-});
+describe("valueAt", () => {
+  const seconds = [0, 1, 2, 3];
 
-describe("blend", () => {
-  it("moves each value part of the way", () => {
-    expect(blend([0, 10], [10, 20], 0.5)).toEqual([5, 15]);
-    expect(blend([0, 10], [10, 20], 0)).toEqual([0, 10]);
-    expect(blend([0, 10], [10, 20], 1)).toEqual([10, 20]);
+  it("is on the curve linePath draws", () => {
+    const values = [0, 10, 10, 0];
+    expect(valueAt(values, seconds, 1)).toBeCloseTo(10);
+    expect(valueAt(values, seconds, 0)).toBeCloseTo(0);
+    // Halfway up the rise, which is level at the top and steep at the foot.
+    const mid = valueAt(values, seconds, 0.5)!;
+    expect(mid).toBeGreaterThan(0);
+    expect(mid).toBeLessThan(10);
+    // The same cubic the path is made of.
+    const path = linePath(values, (i) => i * 100, same);
+    expect(path.startsWith("M0.0 0.0 C")).toBe(true);
   });
 
-  it("leaves gaps as they are", () => {
-    expect(blend([null, 4], [6, null], 0.5)).toEqual([6, null]);
+  it("stays between neighbors, like the curve", () => {
+    const values = [0, 10, 10, 0];
+    for (let at = 0; at <= 3; at += 0.1) {
+      const v = valueAt(values, seconds, at)!;
+      expect(v).toBeGreaterThanOrEqual(-1e-9);
+      expect(v).toBeLessThanOrEqual(10 + 1e-9);
+    }
+  });
+
+  it("has nothing in a gap or past the end", () => {
+    expect(valueAt([1, null, 3], [0, 1, 2], 1)).toBeNull();
+    expect(valueAt([1, 2], [0, 1], 5)).toBeNull();
+    expect(valueAt([], [], 0)).toBeNull();
   });
 });

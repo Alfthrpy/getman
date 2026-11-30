@@ -21,7 +21,7 @@ a terminal. Above the tabs are the verdict and the main figures.
 
 | Tab | |
 | --- | --- |
-| Overview | Charts of latency, requests, failures and each service's CPU, and the most frequent errors. **Smoothed** draws each second as the average of five around it; **Every second** draws what was measured. The figures table under the charts is never smoothed |
+| Overview | Charts of latency, requests, failures and each service's CPU, and the most frequent errors. **Smoothed** draws each second as the average of it and the four before it; **Every second** draws what was measured. The figures table under the charts is never smoothed |
 | Errors | Each sort of failure with how often it happened. Open one to see where it was sent, why it failed and the response body of the first one |
 | Requests | Each request's counts and latency |
 | Services | CPU and memory of the stack's services against their limits, when watched |

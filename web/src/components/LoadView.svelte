@@ -323,7 +323,7 @@
           role="radio"
           aria-checked={tab.smooth}
           class:on={tab.smooth}
-          title="Each point is the average of 5 seconds around it"
+          title="Each point is the average of the 5 seconds up to it"
           onclick={() => (tab.smooth = true)}>Smoothed</button
         >
         <button
