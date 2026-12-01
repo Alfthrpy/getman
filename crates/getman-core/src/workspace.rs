@@ -36,6 +36,8 @@ pub const WORKSPACE_FILE: &str = "getman.yaml";
 pub const FOLDER_FILE: &str = "_folder.yaml";
 /// Directory of environment files, at the workspace root.
 pub const ENVIRONMENTS_DIR: &str = "environments";
+/// Directory of load profiles, at the workspace root.
+pub const LOAD_PROFILES_DIR: &str = "load-profiles";
 /// Directory of Getman's own state, such as history. Git-ignored.
 pub const STATE_DIR: &str = ".getman";
 
@@ -132,6 +134,15 @@ impl Node {
             Self::Folder { name, .. } | Self::Request { name, .. } => name,
         }
     }
+}
+
+/// A load profile's name as listed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LoadProfileSummary {
+    /// File name without extension; how the profile is addressed.
+    pub id: String,
+    /// Display name.
+    pub name: String,
 }
 
 /// An environment's name as listed, without its values.
@@ -303,7 +314,8 @@ impl Workspace {
             };
             let path = entry.path();
             if file_type.is_dir() {
-                if (rel.is_empty() && file_name == ENVIRONMENTS_DIR)
+                if (rel.is_empty()
+                    && (file_name == ENVIRONMENTS_DIR || file_name == LOAD_PROFILES_DIR))
                     || SKIPPED_DIRS.contains(&file_name.as_str())
                     || file_name.ends_with(crate::examples::DIR_SUFFIX)
                     || depth >= MAX_DEPTH
@@ -423,6 +435,7 @@ impl Workspace {
         let reserved = file == FOLDER_FILE
             || (parent.is_empty() && file == WORKSPACE_FILE)
             || is_environments(parent)
+            || is_load_profiles(parent)
             || request_stem(file).is_none();
         if reserved {
             return Err(Error::InvalidPath(rel.to_owned()));
@@ -681,6 +694,83 @@ impl Workspace {
         };
         new.clone_into(slot);
         self.write_folder(folder, &meta)
+    }
+
+    // ---- Load profiles --------------------------------------------------
+
+    /// The workspace's load profiles, by name.
+    pub fn load_profiles(&self) -> Result<Vec<LoadProfileSummary>> {
+        let Ok(entries) = fs::read_dir(self.root.join(LOAD_PROFILES_DIR)) else {
+            return Ok(Vec::new());
+        };
+        let mut list = Vec::new();
+        for entry in entries.flatten() {
+            let Ok(file_name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if file_name.starts_with(['.', '_']) {
+                continue;
+            }
+            let Some(id) = request_stem(&file_name) else {
+                continue;
+            };
+            let profile: crate::load::Profile = read_yaml(&entry.path()).unwrap_or_default();
+            list.push(LoadProfileSummary {
+                id: id.to_owned(),
+                name: if profile.name.is_empty() {
+                    id.to_owned()
+                } else {
+                    profile.name
+                },
+            });
+        }
+        list.sort_by_cached_key(|p| p.name.to_lowercase());
+        Ok(list)
+    }
+
+    fn load_profile_path(&self, id: &str) -> Result<PathBuf> {
+        let plain = !id.is_empty()
+            && id.len() <= 64
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        if !plain {
+            return Err(Error::InvalidPath(id.to_owned()));
+        }
+        let dir = self.root.join(LOAD_PROFILES_DIR);
+        let yml = dir.join(format!("{id}.yml"));
+        Ok(if yml.is_file() {
+            yml
+        } else {
+            dir.join(format!("{id}.yaml"))
+        })
+    }
+
+    /// Reads a load profile by its file name, without the extension.
+    pub fn read_load_profile(&self, id: &str) -> Result<crate::load::Profile> {
+        let path = self.load_profile_path(id)?;
+        if !path.is_file() {
+            return Err(Error::NotFound(format!("{LOAD_PROFILES_DIR}/{id}")));
+        }
+        read_yaml(&path)
+    }
+
+    /// Saves a load profile under `id`, which names its file.
+    pub fn write_load_profile(&self, id: &str, profile: &crate::load::Profile) -> Result<()> {
+        let path = self.load_profile_path(id)?;
+        let dir = self.root.join(LOAD_PROFILES_DIR);
+        fs::create_dir_all(&dir).map_err(|e| Error::io(&dir, e))?;
+        write_yaml(&path, profile)
+    }
+
+    /// Deletes a load profile.
+    pub fn delete_load_profile(&self, id: &str) -> Result<()> {
+        let path = self.load_profile_path(id)?;
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(Error::io(&path, e)),
+        }
     }
 
     // ---- Environments ---------------------------------------------------
@@ -1014,6 +1104,10 @@ fn folder_file(dir: &Path, rel: &str) -> PathBuf {
     } else {
         dir.join(FOLDER_FILE)
     }
+}
+
+fn is_load_profiles(rel: &str) -> bool {
+    rel == LOAD_PROFILES_DIR || rel.starts_with(&format!("{LOAD_PROFILES_DIR}/"))
 }
 
 fn is_environments(rel: &str) -> bool {
@@ -1419,6 +1513,47 @@ mod tests {
         assert_eq!(ws.read_environment(&new_id).unwrap().local["token"], "t");
         ws.delete_environment(&new_id).unwrap();
         assert_eq!(ws.environments().unwrap(), []);
+    }
+
+    #[test]
+    fn load_profiles_are_files_that_are_not_requests() {
+        let (dir, ws) = workspace();
+        assert_eq!(ws.load_profiles().unwrap(), []);
+        let profile = crate::load::Profile {
+            name: "Checkout under load".into(),
+            targets: vec!["checkout".into()],
+            vus: Some(50),
+            ..crate::load::Profile::default()
+        };
+        ws.write_load_profile("checkout", &profile).unwrap();
+        let file = dir.path().join("load-profiles/checkout.yaml");
+        assert!(file.is_file());
+        assert_eq!(ws.read_load_profile("checkout").unwrap(), profile);
+        assert_eq!(
+            ws.load_profiles().unwrap(),
+            [LoadProfileSummary {
+                id: "checkout".into(),
+                name: "Checkout under load".into()
+            }]
+        );
+        // The folder holds no requests: the tree does not list it, and a
+        // request cannot be made in it.
+        assert!(
+            ws.tree()
+                .unwrap()
+                .iter()
+                .all(|n| n.name() != "load-profiles")
+        );
+        assert!(ws.read_request("load-profiles/checkout.yaml").is_err());
+        // Ids name files and nothing else.
+        for bad in ["", "../x", "a/b", "a b"] {
+            assert!(ws.read_load_profile(bad).is_err(), "{bad:?}");
+            assert!(ws.write_load_profile(bad, &profile).is_err(), "{bad:?}");
+        }
+        assert!(ws.read_load_profile("nope").is_err());
+        ws.delete_load_profile("checkout").unwrap();
+        ws.delete_load_profile("checkout").unwrap();
+        assert_eq!(ws.load_profiles().unwrap(), []);
     }
 
     #[test]

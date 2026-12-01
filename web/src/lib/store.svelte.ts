@@ -6,7 +6,7 @@ import { api, ApiError } from "./api";
 import { clone, fingerprint, newDraft, toDraft, toRequest } from "./draft";
 import { examples } from "./examples.svelte";
 import { parseTheme, type Theme } from "./theme";
-import { planFor, refreshPlan, runTargets, type PlanItem } from "./plan";
+import { planFor, planForTargets, refreshPlan, runTargets, type PlanItem } from "./plan";
 import { newForm, type LoadForm } from "./load";
 import {
   closeTargets,
@@ -1021,13 +1021,24 @@ export function openStack(): void {
   addTab({ kind: "stack", id: "stack" });
 }
 
-export function openLoad(target: string): void {
+/** Opens the Load test view of a folder or request, or of the workspace for `""`; with `setup`, as a profile sets it. */
+export function openLoad(
+  target: string,
+  setup?: { form: Partial<LoadForm>; targets: string[] },
+): void {
   const id = `load:${target}`;
-  if (tabs.list.some((tab) => tab.id === id)) {
+  const there = tabs.list.find((tab) => tab.id === id);
+  if (there?.kind === "load") {
+    if (setup && !there.running) {
+      there.form = { ...newForm(ws.environment), ...setup.form };
+      there.plan = planForTargets(ws.tree, target, setup.targets);
+    }
     focusTab(id);
     return;
   }
-  addTab(loadTab(target));
+  const tab = loadTab(target, setup?.form);
+  if (setup) tab.plan = planForTargets(ws.tree, target, setup.targets);
+  addTab(tab);
 }
 
 function loadTab(target: string, form?: Partial<LoadForm>): LoadTab {

@@ -10,6 +10,21 @@ export interface PlanItem {
   include: boolean;
 }
 
+/**
+ * The requests of a profile's targets: of the target, when there is one,
+ * else of the workspace with only those ticked, in the order the targets
+ * are named.
+ */
+export function planForTargets(tree: Node[], target: string, targets: string[]): PlanItem[] {
+  const all = planFor(tree, target);
+  if (targets.length <= 1) return all;
+  const rank = (path: string) => targets.findIndex((t) => path === t || path.startsWith(`${t}/`));
+  const order = (item: PlanItem) => (rank(item.path) < 0 ? Infinity : rank(item.path));
+  return all
+    .map((item) => ({ ...item, include: rank(item.path) >= 0 }))
+    .sort((a, b) => order(a) - order(b));
+}
+
 /** Every request a folder or request covers, in run order, all ticked.
  * Requests whose files cannot be read are left out, as the runner does. */
 export function planFor(tree: Node[], target: string): PlanItem[] {

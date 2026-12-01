@@ -13,6 +13,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use getman_core::execute::Cancel;
 use getman_core::load::{self, LoadEvent, LoadOptions, Stage, Threshold};
+use getman_core::workspace::slugify;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -145,6 +146,10 @@ pub(super) fn routes() -> Router<Arc<AppState>> {
         .route("/loads/delete", post(delete))
         .route("/loads/label", post(label))
         .route("/loads/baseline", post(baseline))
+        .route("/load/profiles", get(profiles))
+        .route("/load/profiles/read", post(read_profile))
+        .route("/load/profiles/save", post(save_profile))
+        .route("/load/profiles/delete", post(delete_profile))
 }
 
 #[derive(Deserialize)]
@@ -464,6 +469,49 @@ async fn read(State(state): Shared, Json(arg): Json<Id>) -> ApiResult {
     Ok(Json(json!(stored)))
 }
 
+/// The load profiles in the workspace's `load-profiles/`.
+async fn profiles(State(state): Shared) -> ApiResult {
+    Ok(Json(json!(state.workspace().load_profiles()?)))
+}
+
+async fn read_profile(State(state): Shared, Json(arg): Json<Id>) -> ApiResult {
+    Ok(Json(json!(state.workspace().read_load_profile(&arg.id)?)))
+}
+
+#[derive(Deserialize)]
+struct SaveProfile {
+    /// The file to write; made from the profile's name when left out.
+    #[serde(default)]
+    id: Option<String>,
+    /// Set when the person agreed to replace the file `id` names.
+    #[serde(default)]
+    replace: Option<bool>,
+    profile: load::Profile,
+}
+
+/// Writes a profile to a file of the workspace, to be committed.
+async fn save_profile(State(state): Shared, Json(arg): Json<SaveProfile>) -> ApiResult {
+    let id = arg
+        .id
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| slugify(&arg.profile.name));
+    let id = if id.is_empty() { "load".to_owned() } else { id };
+    // A name that makes the file of another profile does not replace it.
+    if arg.replace != Some(true) && state.workspace().read_load_profile(&id).is_ok() {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            format!("load-profiles/{id}.yaml already exists: name the profile differently"),
+        ));
+    }
+    state.workspace().write_load_profile(&id, &arg.profile)?;
+    Ok(Json(json!({ "id": id })))
+}
+
+async fn delete_profile(State(state): Shared, Json(arg): Json<Id>) -> ApiResult {
+    state.workspace().delete_load_profile(&arg.id)?;
+    Ok(Json(json!({})))
+}
+
 #[derive(Deserialize)]
 struct Label {
     id: String,
@@ -625,6 +673,56 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn profiles_are_saved_listed_read_and_deleted() {
+        let (dir, app) = app("http://127.0.0.1:1/");
+        let (status, text) = get(&app, "/load/profiles").await;
+        assert_eq!((status, text.trim()), (StatusCode::OK, "[]"));
+        let body = r#"{"profile": {"name": "Shop at 50 users", "targets": ["a.yaml"], "vus": 50,
+            "duration": "2m", "thresholds": ["p95<300ms"]}}"#;
+        let (status, text) = call(&app, "/load/profiles/save", body).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert_eq!(text.trim(), r#"{"id":"shop-at-50-users"}"#);
+        // The same name does not replace it by accident, only when asked to.
+        let (status, _) = call(&app, "/load/profiles/save", body).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let again = body.replace(
+            r#"{"profile""#,
+            r#"{"id": "shop-at-50-users", "replace": true, "profile""#,
+        );
+        let (status, text) = call(&app, "/load/profiles/save", &again).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        let file = dir.path().join("load-profiles/shop-at-50-users.yaml");
+        let written = std::fs::read_to_string(&file).unwrap();
+        assert!(written.contains("duration: 2m"), "{written}");
+        let (_, text) = get(&app, "/load/profiles").await;
+        assert!(text.contains(r#""name":"Shop at 50 users""#), "{text}");
+        let (status, text) =
+            call(&app, "/load/profiles/read", r#"{"id": "shop-at-50-users"}"#).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        let profile: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(profile["vus"], 50);
+        assert_eq!(profile["duration"], "2m");
+        // A mistake in a profile is said, not saved.
+        let (status, _) = call(
+            &app,
+            "/load/profiles/save",
+            r#"{"profile": {"vus": "lots"}}"#,
+        )
+        .await;
+        assert!(status.is_client_error());
+        let (status, _) = call(&app, "/load/profiles/read", r#"{"id": "../x"}"#).await;
+        assert!(status.is_client_error());
+        let (status, _) = call(
+            &app,
+            "/load/profiles/delete",
+            r#"{"id": "shop-at-50-users"}"#,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!file.exists());
     }
 
     #[tokio::test(flavor = "multi_thread")]

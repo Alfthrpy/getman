@@ -40,7 +40,7 @@ impl FromStr for Stage {
 }
 
 /// A time such as `90s`, `5m` or `1m30s`; a bare number is seconds.
-fn parse_time(text: &str) -> Option<Duration> {
+pub(super) fn parse_time(text: &str) -> Option<Duration> {
     let mut total = 0.0_f64;
     let mut rest = text;
     if rest.is_empty() {

@@ -20,6 +20,8 @@ shop/
     create-order.examples/    bodies of its saved responses
       receipt.pdf
     get-order.yaml            a gRPC request
+  load-profiles/
+    checkout.yaml             the settings of a load test
   chat/
     room.yaml                 a WebSocket request
   protos/shop/orders.proto    a schema a gRPC request names
@@ -36,6 +38,7 @@ shop/
 | `environments/<id>.yaml` | [An environment](#environment-files) | Yes |
 | `environments/<id>.local.yaml` | Your values for that environment (`.yml` also works) | No |
 | `<folder>/_folder.yaml` | [Settings of a folder](#folder-files) | Yes |
+| `load-profiles/<name>.yaml` | [A load profile](#load-profiles) | Yes |
 | `<name>.yaml` or `<name>.yml` | [A request](#request-files) | Yes |
 | `<name>.examples/` | [Example bodies](#example-bodies) too long, or not text, for the request file | Yes |
 | `.getman/` | [Getman's state](#getmans-state): history, runs, cookies, tokens, trash, header presets | No |
@@ -283,6 +286,49 @@ outermost first, then adds its own:
 - **Settings.** Each key on its own: the nearest level that sets it wins,
   and a key no level sets takes its default. A list, such as `ca_certs`,
   replaces an outer one whole.
+
+## Load profiles
+
+A load profile keeps the settings of a [load test](load-testing.md) in a
+file of the workspace, `load-profiles/<name>.yaml`, to commit, review and
+run again: `getman load --profile checkout`, or **Profiles** in the Load test
+view. The folder is not part of the request tree. Every key is optional;
+unknown keys are refused.
+
+```yaml
+name: Checkout under load
+targets: [checkout]          # folders and requests, in order; all when empty
+environment: staging         # an environment's file name
+stages: [30s:20, 1m:200, 30s:0]
+thresholds: [p95<300ms, error_rate<1%]
+abort_on: [error_rate>20%]
+abort_for: 5s
+fail_fast: true
+```
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `name` | string | The file name | What the view lists it as |
+| `targets` | list of paths | The whole workspace | Folders and requests each user sends, in this order |
+| `environment` | string | None | The environment, by file name |
+| `vus` | integer | 10 | Virtual users; ignored with `stages` |
+| `duration` | time | 30s | How long to keep starting requests, such as `90s` or `2m`; ignored with `stages` |
+| `iterations` | integer | None | Passes to stop after, all users together |
+| `ramp_up` | time | None | Over how long the users, or the rate, build up |
+| `rate` | number | None | Passes to start a second |
+| `stages` | list of `time:users` | None | How the users change; replaces `vus`, `duration`, `iterations`, `ramp_up` and `rate` |
+| `cookies` | boolean | true | Whether each user keeps cookies |
+| `thresholds` | list | None | What the test must meet, such as `p95<300ms` |
+| `abort_on` | list | None | Conditions that end the test while it runs, such as `error_rate>20%` |
+| `abort_for` | time | 5s | How long an `abort_on` condition must hold |
+| `fail_fast` | boolean | true | Whether to stop after 5 seconds in which nothing succeeded |
+
+With `--profile`, what the profile sets is the default: users, time, rate and
+the like given on the command line win, the targets and environment too, and
+thresholds and abort conditions given there are added to the profile's. The
+Load test view reads `iterations`, thresholds other than a p95 and the share
+of errors (as **More thresholds**), and abort conditions on the error rate;
+other abort conditions are used from the command line only.
 
 ## Request files
 

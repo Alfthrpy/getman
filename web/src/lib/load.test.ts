@@ -6,6 +6,7 @@ import {
   compareReports,
   dataSize,
   failureKeys,
+  formOf,
   kindLabel,
   latency,
   listingSetup,
@@ -16,6 +17,7 @@ import {
   optionsSummary,
   perSecond,
   phaseOf,
+  profileOf,
   readStages,
   serviceUse,
   setupNotes,
@@ -389,5 +391,98 @@ describe("stages", () => {
     expect(stagePreset("spike", 50).at(2)).toEqual({ duration: "5", users: "50" });
     expect(stagePreset("ramp", 10).at(-1)).toEqual({ duration: "10", users: "0" });
     expect(stagePreset("step", 2)[0]?.users).toBe("1");
+  });
+});
+
+describe("load profiles", () => {
+  it("keeps what the form says, and only that", () => {
+    const steady = profileOf({ ...form(), rampUp: "0", p95: "" }, ["checkout"], "Checkout");
+    expect(steady).toEqual({
+      profile: {
+        name: "Checkout",
+        targets: ["checkout"],
+        environment: "local",
+        vus: 50,
+        duration: "60s",
+        thresholds: ["error_rate<1%"],
+      },
+    });
+    const staged = profileOf(
+      {
+        ...form(),
+        failFast: false,
+        cookies: false,
+        abortErrors: "20",
+        stages: [
+          { duration: "10", users: "5" },
+          { duration: "20", users: "50" },
+        ],
+      },
+      [],
+      "Climb",
+    );
+    expect(staged).toMatchObject({
+      profile: {
+        stages: ["10s:5", "20s:50"],
+        cookies: false,
+        fail_fast: false,
+        abort_on: ["error_rate>20%"],
+      },
+    });
+    expect("profile" in staged && staged.profile.vus).toBeUndefined();
+    expect(profileOf({ ...form(), vus: "0" }, [], "x")).toHaveProperty("error");
+  });
+
+  it("reads a profile back into the form", () => {
+    const back = formOf({
+      environment: "staging",
+      vus: 40,
+      duration: "2m",
+      ramp_up: "10s",
+      rate: 200,
+      thresholds: ["p95<300ms", "error_rate<2%", "rps>100"],
+      abort_on: ["error_rate>20%"],
+      fail_fast: false,
+    });
+    expect(back.notes).toEqual([]);
+    expect(back.form).toMatchObject({
+      environment: "staging",
+      vus: "40",
+      duration: "120",
+      rampUp: "10",
+      rate: "200",
+      p95: "300",
+      errors: "2",
+      more: "rps>100",
+      abortErrors: "20",
+      failFast: false,
+      cookies: true,
+      stages: [],
+    });
+  });
+
+  it("round trips, with no thresholds meaning none", () => {
+    const original = { ...form(), errors: "", p95: "", stages: [] };
+    const made = profileOf(original, [], "Round");
+    expect("profile" in made).toBe(true);
+    if (!("profile" in made)) return;
+    const back = formOf(made.profile).form;
+    expect(back).toMatchObject({ vus: "50", duration: "60", errors: "", p95: "", more: "" });
+    expect(loadArgs({ ...newForm("local"), ...back } as ReturnType<typeof form>, [])).toMatchObject(
+      {
+        args: { thresholds: [], vus: 50, duration_s: 60 },
+      },
+    );
+  });
+
+  it("says what the view cannot do with a profile", () => {
+    const { notes } = formOf({
+      stages: ["10s:5"],
+      abort_on: ["p95>2000ms"],
+      abort_for: "10s",
+    });
+    expect(notes).toHaveLength(2);
+    expect(notes[0]).toContain("p95>2000ms");
+    expect(formOf({ iterations: 100 }).notes[0]).toContain("command line");
   });
 });

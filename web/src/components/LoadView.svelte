@@ -28,6 +28,11 @@
     attachLoad,
     checkElsewhere,
     elsewhere,
+    forgetProfile,
+    openProfile,
+    profiles,
+    refreshProfiles,
+    saveProfile,
     refreshLoads,
     refreshPreflight,
     renameLoad,
@@ -45,6 +50,7 @@
   import { refreshContainers, stack } from "../lib/stack.svelte";
   import { findNode, selectTab, tabs, tabTitle, ws, type LoadTab } from "../lib/store.svelte";
   import Icon from "./Icon.svelte";
+  import Menu, { type MenuItem } from "./Menu.svelte";
   import LoadChart from "./LoadChart.svelte";
   import LoadCompare from "./LoadCompare.svelte";
   import LoadErrors from "./LoadErrors.svelte";
@@ -63,7 +69,32 @@
   let planOpen = $state(false);
   let cursor = $state(-1);
 
+  let profileMenu = $state<{ x: number; y: number } | null>(null);
+  const profileItems = $derived<(MenuItem | "separator")[]>([
+    ...profiles.list.map((profile): MenuItem => ({
+      label: profile.name,
+      icon: "file",
+      hint: "Open",
+      action: () => void openProfile(profile.id),
+    })),
+    ...(profiles.list.length ? (["separator"] as const) : []),
+    {
+      label: "Save these settings as a profile…",
+      icon: "save",
+      disabled: tab.running,
+      action: () => saveProfile(tab),
+    },
+    ...(profiles.list.length ? (["separator"] as const) : []),
+    ...profiles.list.map((profile): MenuItem => ({
+      label: `Delete ${profile.name}`,
+      icon: "trash",
+      danger: true,
+      action: () => forgetProfile(profile),
+    })),
+  ]);
+
   onMount(() => {
+    void refreshProfiles();
     void checkElsewhere();
     void refreshLoads();
     void refreshContainers();
@@ -181,6 +212,19 @@
   <header>
     <h2><span class="muted">Load test</span> {title}</h2>
     <div class="actions">
+      <button
+        class="btn quiet"
+        title="Settings kept in load-profiles/, to commit and run again"
+        aria-haspopup="menu"
+        aria-expanded={profileMenu !== null}
+        onclick={(event) => {
+          const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+          profileMenu = { x: box.left, y: box.bottom + 4 };
+        }}
+      >
+        <Icon name="file" /> Profiles
+        {#if profiles.list.length}<span class="count num">{profiles.list.length}</span>{/if}
+      </button>
       <button
         class="btn quiet"
         title={command}
@@ -978,6 +1022,16 @@
   {/if}
 </div>
 
+{#if profileMenu}
+  <Menu
+    items={profileItems}
+    x={profileMenu.x}
+    y={profileMenu.y}
+    label="Load profiles"
+    onClose={() => (profileMenu = null)}
+  />
+{/if}
+
 <style>
   .load {
     display: flex;
@@ -1092,6 +1146,7 @@
     background: var(--surface-container);
   }
 
+  .actions .count,
   .part .count {
     min-width: 18px;
     padding: 0 5px;

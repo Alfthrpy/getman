@@ -244,6 +244,7 @@ test runs and what fails.
 | `--rate PER_SECOND` | Iterations to start a second |
 | `--no-cookies` | Keep no cookies; otherwise each user keeps its own |
 | `-t`, `--threshold EXPR` | What the test must meet, such as `p95<300ms`. Repeat for more |
+| `--profile NAME` | The settings of a test kept in `load-profiles/`, by file name, or as a path. What is given here overrides it; `--threshold` and `--abort-on` are added to its. See [Load profiles](workspace-format.md#load-profiles) |
 | `--stage TIME:USERS` | Change the users over the test, such as `30s:20` then `1m:100`: the number goes evenly to that many users over that time. Repeat for more. Replaces `--vus`, `--duration`, `--iterations`, `--ramp-up` and `--rate` |
 | `--abort-on EXPR` | End the test when this holds, in each second of it, for `--abort-for` in a row, such as `error_rate>20%` or `p95>2s`. Repeat for more |
 | `--abort-for TIME` | How long an `--abort-on` condition must hold. 5 s unless given |

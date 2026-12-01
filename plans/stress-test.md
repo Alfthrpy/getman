@@ -371,7 +371,7 @@ test sekaligus. Hasilnya dibagi jadi enam prioritas. Tiap prioritas satu commit.
 | 3 | Penanda running di tab, Start dinonaktifkan dengan tautan ke test yang berjalan, petunjuk setelah reload | 5, 8 | Selesai |
 | 4 | Compare dua test, baseline, label, alasan gagal dan setelan di Past tests | 4 | Selesai |
 | 5 | Tahapan (`stages`): step, spike, ramp-down; pencarian titik patah | 1 | Selesai |
-| 6 | Profil load di file workspace; test tetap berjalan di server saat tab ditutup dan bisa disambung lagi | 5, 6 | Test tetap berjalan dan bisa disambung: selesai. Profil: belum |
+| 6 | Profil load di file workspace; test tetap berjalan di server saat tab ditutup dan bisa disambung lagi | 5, 6 | Selesai |
 
 Di luar prioritas ini dan sengaja ditunda: threshold per request, data file
 (CSV), jeda antar request (temuan 9). Ketiganya mengubah model request dan perlu

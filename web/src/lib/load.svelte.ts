@@ -2,20 +2,22 @@
 
 import { api, type LoadArgs } from "./api";
 import { download } from "./importing";
-import { loadArgs } from "./load";
+import { formOf, loadArgs, profileOf } from "./load";
 import { runTargets, planFor, refreshPlan } from "./plan";
 import { anyRunning } from "./stack";
 import { stack } from "./stack.svelte";
 import {
   confirmDialog,
+  findNode,
   message,
   notify,
+  openLoad,
   promptDialog,
   tabs,
   ws,
   type LoadTab,
 } from "./store.svelte";
-import type { LoadEvent, LoadListing, RunAbout } from "./types";
+import type { LoadEvent, LoadListing, LoadProfileSummary, RunAbout } from "./types";
 
 export const pastLoads = $state({ list: [] as LoadListing[], loaded: false });
 
@@ -361,6 +363,88 @@ export async function compareLoads(tab: LoadTab, ids: string[]): Promise<void> {
   } catch (error) {
     notify(message(error), "error");
   }
+}
+
+export const profiles = $state({ list: [] as LoadProfileSummary[], loaded: false });
+
+export async function refreshProfiles(): Promise<void> {
+  try {
+    profiles.list = await api.loadProfiles();
+    profiles.loaded = true;
+  } catch {
+    // The list is a convenience; keep what is shown.
+  }
+}
+
+/** Opens a profile's settings in the Load test view of its requests. */
+export async function openProfile(id: string): Promise<void> {
+  try {
+    const profile = await api.readLoadProfile(id);
+    const { form, notes } = formOf(profile);
+    const targets = profile.targets ?? [];
+    openLoad(targets.length === 1 ? targets[0]! : "", { form, targets });
+    for (const note of notes) notify(note, "info");
+  } catch (error) {
+    notify(message(error), "error");
+  }
+}
+
+/** Writes the tab's settings to a file in `load-profiles/`, asking for a name first. */
+export function saveProfile(tab: LoadTab): void {
+  const base = tab.target === "" ? ws.name : (findNode(tab.target)?.name ?? tab.target);
+  promptDialog({
+    title: "Save these settings as a profile",
+    label: "Name",
+    value: `${base} load test`,
+    confirm: "Save",
+    onSubmit: async (given) => {
+      const name = given.trim();
+      const made = profileOf(tab.form, loadTargets(tab), name);
+      if ("error" in made) {
+        notify(made.error, "error");
+        return;
+      }
+      // A profile of that name is replaced, after asking.
+      const same = profiles.list.find((p) => p.name.toLowerCase() === name.toLowerCase());
+      const write = async () => {
+        try {
+          const saved = await api.saveLoadProfile(made.profile, same?.id);
+          await refreshProfiles();
+          notify(`Saved as load-profiles/${saved.id}.yaml`, "ok");
+        } catch (error) {
+          notify(message(error), "error");
+        }
+      };
+      if (same) {
+        confirmDialog({
+          title: "Replace this profile?",
+          body: `load-profiles/${same.id}.yaml already has this name. Saving replaces it.`,
+          confirm: "Replace",
+          danger: true,
+          onConfirm: () => void write(),
+        });
+      } else {
+        await write();
+      }
+    },
+  });
+}
+
+export function forgetProfile(profile: LoadProfileSummary): void {
+  confirmDialog({
+    title: `Delete ${profile.name}?`,
+    body: `The file load-profiles/${profile.id}.yaml is deleted.`,
+    confirm: "Delete",
+    danger: true,
+    onConfirm: async () => {
+      try {
+        await api.deleteLoadProfile(profile.id);
+        await refreshProfiles();
+      } catch (error) {
+        notify(message(error), "error");
+      }
+    },
+  });
 }
 
 export async function forgetLoad(tab: LoadTab, id: string): Promise<void> {

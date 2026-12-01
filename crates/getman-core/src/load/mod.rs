@@ -14,6 +14,7 @@
 mod engine;
 mod guard;
 mod plan;
+mod profile;
 mod stages;
 mod stats;
 #[cfg(test)]
@@ -35,6 +36,7 @@ use crate::runner::RunItem;
 
 pub use guard::{ABORT_FOR, Breakpoint, FAIL_FAST};
 pub use plan::{Plan, Target};
+pub use profile::{Profile, Span};
 pub use stages::{MAX_STAGES, Stage};
 pub use stats::{
     FailureGroup, FailureKind, Failures, Latency, Point, RequestStats, ServiceSample, Totals,

@@ -23,6 +23,8 @@ import type {
   LoadEvent,
   LoadListing,
   LoadPlan,
+  LoadProfile,
+  LoadProfileSummary,
   LoadReport,
   RunAbout,
   LocalState,
@@ -296,6 +298,12 @@ export const api = {
   loads: () => call<LoadListing[]>("GET", "/loads"),
   readLoad: (id: string) => post<StoredLoad>("/loads/read", { id }),
   deleteLoad: (id: string) => post("/loads/delete", { id }),
+  loadProfiles: () => call<LoadProfileSummary[]>("GET", "/load/profiles"),
+  readLoadProfile: (id: string) => post<LoadProfile>("/load/profiles/read", { id }),
+  /** Writes a profile to `load-profiles/`; the file is named from `id`, or the profile's name. */
+  saveLoadProfile: (profile: LoadProfile, id?: string) =>
+    post<{ id: string }>("/load/profiles/save", { id, replace: id !== undefined, profile }),
+  deleteLoadProfile: (id: string) => post("/load/profiles/delete", { id }),
   labelLoad: (id: string, label: string) => post("/loads/label", { id, label }),
   baselineLoad: (id: string, baseline: boolean) => post("/loads/baseline", { id, baseline }),
 

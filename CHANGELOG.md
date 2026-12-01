@@ -40,6 +40,9 @@ All notable changes to Getman are listed here. The format follows
   (`--stage 30s:20 --stage 1m:200`, or **Stages** under Options with Step up,
   Spike and Ramp and hold to start from), and the report says where a test
   first went past a threshold and stayed there.
+- Load profiles: the settings of a load test kept in
+  `load-profiles/<name>.yaml`, run with `getman load --profile` or opened
+  from **Profiles** in the Load test view, and saved from there.
 
 ## [0.4.0] - 2026-11-15
 

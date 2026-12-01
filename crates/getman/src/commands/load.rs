@@ -15,14 +15,50 @@ use crate::report::About;
 use crate::style::{self, BOLD, CYAN, DIM, GREEN, RED, paint};
 use crate::workspaces;
 
+/// A load profile: by the name of its file in load-profiles/, or as a path.
+fn read_profile(
+    workspace: &getman_core::Workspace,
+    given: &str,
+) -> Result<getman_core::load::Profile, String> {
+    let path = std::path::Path::new(given);
+    if path.is_file() {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{given}: {e}"))?;
+        return serde_yaml_ng::from_str(&text).map_err(|e| format!("{given}: {e}"));
+    }
+    workspace.read_load_profile(given).map_err(|e| {
+        format!("there is no load profile {given:?} ({e}); profiles are files in load-profiles/")
+    })
+}
+
 pub(crate) async fn load(args: LoadArgs) -> Outcome {
     let workspace = workspaces::find(args.workspace.workspace.as_deref())?;
-    let targets = args
-        .targets
+    let profile = args
+        .profile
+        .as_deref()
+        .map(|given| read_profile(&workspace, given))
+        .transpose()?;
+    // What the profile sets is the default; what is given here wins.
+    let base = profile
+        .as_ref()
+        .map(getman_core::load::Profile::options)
+        .unwrap_or_default();
+    let wanted = if args.targets.is_empty() {
+        profile
+            .as_ref()
+            .map(|p| p.targets.clone())
+            .unwrap_or_default()
+    } else {
+        args.targets.clone()
+    };
+    let targets = wanted
         .iter()
         .map(|target| workspaces::item_path(&workspace, target))
         .collect::<Result<Vec<_>, _>>()?;
-    let environment = workspaces::environment(&workspace, args.env.as_deref())?;
+    let given_env = args
+        .env
+        .clone()
+        .or_else(|| profile.as_ref().and_then(|p| p.environment.clone()));
+    let environment = workspaces::environment(&workspace, given_env.as_deref())?;
     let mut secrets = Secrets::of(&workspace, environment.as_deref());
     secrets.learn(
         args.vars
@@ -33,17 +69,25 @@ pub(crate) async fn load(args: LoadArgs) -> Outcome {
         targets: targets.clone(),
         environment: environment.clone(),
         vars: args.vars.iter().cloned().collect(),
-        vus: args.vus,
-        duration: args.duration,
-        iterations: args.iterations,
-        ramp_up: args.ramp_up.unwrap_or_default(),
-        rate: args.rate,
-        stages: args.stages.clone(),
-        cookies: !args.no_cookies,
-        thresholds: args.thresholds.clone(),
-        fail_fast: (!args.no_fail_fast).then_some(getman_core::load::FAIL_FAST),
-        abort_on: args.abort_on.clone(),
-        abort_for: args.abort_for.unwrap_or(getman_core::load::ABORT_FOR),
+        vus: args.vus.unwrap_or(base.vus),
+        duration: args.duration.or(base.duration),
+        iterations: args.iterations.or(base.iterations),
+        ramp_up: args.ramp_up.unwrap_or(base.ramp_up),
+        rate: args.rate.or(base.rate),
+        stages: if args.stages.is_empty() {
+            base.stages
+        } else {
+            args.stages.clone()
+        },
+        cookies: !args.no_cookies && base.cookies,
+        thresholds: [base.thresholds, args.thresholds.clone()].concat(),
+        fail_fast: if args.no_fail_fast {
+            None
+        } else {
+            base.fail_fast
+        },
+        abort_on: [base.abort_on, args.abort_on.clone()].concat(),
+        abort_for: args.abort_for.unwrap_or(base.abort_for),
         settings: args.net.settings(),
         allow_hosts: args.allow_hosts.clone(),
         secrets: secrets.names().to_vec(),

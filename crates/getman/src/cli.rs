@@ -86,9 +86,15 @@ pub(crate) struct LoadArgs {
     #[command(flatten)]
     pub(crate) net: NetArgs,
 
-    /// Virtual users sending at the same time.
-    #[arg(long, short = 'u', value_name = "USERS", default_value_t = 10)]
-    pub(crate) vus: u32,
+    /// The settings of a load test kept in the workspace, by the name of its
+    /// file in load-profiles/ or as a path to a file. What is given here
+    /// overrides it, and thresholds and abort conditions are added to its.
+    #[arg(long, value_name = "NAME")]
+    pub(crate) profile: Option<String>,
+
+    /// Virtual users sending at the same time. 10 unless given.
+    #[arg(long, short = 'u', value_name = "USERS")]
+    pub(crate) vus: Option<u32>,
 
     /// How long to keep sending, such as 90s or 5m. 30s unless
     /// --iterations is given.

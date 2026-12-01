@@ -2,7 +2,14 @@
 // figures read, and the same test as a command.
 
 import type { LoadArgs } from "./api";
-import type { LoadFailure, LoadListing, LoadPoint, LoadReport, LoadShape } from "./types";
+import type {
+  LoadFailure,
+  LoadListing,
+  LoadPoint,
+  LoadProfile,
+  LoadReport,
+  LoadShape,
+} from "./types";
 
 /** The form's fields, as typed. */
 export interface LoadForm {
@@ -575,4 +582,91 @@ export function stagePreset(kind: "step" | "spike" | "ramp", peak: number): Stag
     case "ramp":
       return [row(30, 1), row(30, 1), row(10, 0)];
   }
+}
+
+/** The settings of the form as a profile to keep, or why they cannot be one. */
+export function profileOf(
+  form: LoadForm,
+  targets: string[],
+  name: string,
+): { profile: LoadProfile } | { error: string } {
+  const read = loadArgs(form, targets);
+  if ("error" in read) return read;
+  const a = read.args;
+  const profile: LoadProfile = { name };
+  if (targets.length) profile.targets = targets;
+  if (a.environment) profile.environment = a.environment;
+  if (a.stages?.length) {
+    profile.stages = a.stages;
+  } else {
+    profile.vus = a.vus;
+    profile.duration = `${a.duration_s}s`;
+    if (a.ramp_up_s) profile.ramp_up = `${a.ramp_up_s}s`;
+    if (a.rate) profile.rate = a.rate;
+  }
+  if (a.cookies === false) profile.cookies = false;
+  if (a.thresholds?.length) profile.thresholds = a.thresholds;
+  if (a.abort_on?.length) profile.abort_on = a.abort_on;
+  if (a.fail_fast === false) profile.fail_fast = false;
+  return { profile };
+}
+
+/** A time a profile writes (`2m`, `90s`) in seconds. */
+function seconds(text: string | undefined): number | null {
+  const match = /^(\d+(?:\.\d+)?)(ms|s|m|h)?$/.exec(text?.trim() ?? "");
+  if (!match) return null;
+  const unit = { ms: 0.001, s: 1, m: 60, h: 3600 }[match[2] ?? "s"] ?? 1;
+  return Number(match[1]) * unit;
+}
+
+/**
+ * The form a profile stands for, and what the form cannot say of it: an
+ * abort condition other than a share of errors is used from the command
+ * line only.
+ */
+export function formOf(profile: LoadProfile): { form: Partial<LoadForm>; notes: string[] } {
+  const notes: string[] = [];
+  const form: Partial<LoadForm> = {
+    environment: profile.environment ?? "",
+    cookies: profile.cookies ?? true,
+    failFast: profile.fail_fast ?? true,
+    p95: "",
+    errors: "",
+    more: "",
+    abortErrors: "",
+  };
+  if (profile.stages?.length) {
+    form.stages = profile.stages.map((text) => {
+      const match = /^(\d+(?:\.\d+)?)s:(\d+)$/.exec(text);
+      return { duration: match?.[1] ?? "10", users: match?.[2] ?? "1" };
+    });
+  } else {
+    form.stages = [];
+    form.vus = String(profile.vus ?? 10);
+    form.duration = String(seconds(profile.duration) ?? 30);
+    form.rampUp = String(seconds(profile.ramp_up) ?? 0);
+    form.rate = profile.rate ? String(profile.rate) : "";
+    if (profile.iterations) notes.push("Passes (iterations) are used from the command line only.");
+  }
+  const more: string[] = [];
+  for (const text of profile.thresholds ?? []) {
+    const p95 = /^p95<([\d.]+)ms$/.exec(text);
+    const errors = /^error_rate<([\d.]+)%$/.exec(text);
+    if (p95 && !form.p95) form.p95 = p95[1];
+    else if (errors && !form.errors) form.errors = errors[1];
+    else more.push(text);
+  }
+  form.more = more.join(", ");
+  for (const text of profile.abort_on ?? []) {
+    const errors = /^error_rate>([\d.]+)%$/.exec(text);
+    if (errors && !form.abortErrors) form.abortErrors = errors[1];
+    else notes.push(`The condition ${text} stops a test from the command line only.`);
+  }
+  const holdsFor = seconds(profile.abort_for);
+  if (holdsFor !== null && holdsFor !== 5) {
+    notes.push(
+      "The view stops a test after 5 seconds of too many errors, whatever abort_for says.",
+    );
+  }
+  return { form, notes };
 }

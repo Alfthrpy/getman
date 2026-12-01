@@ -84,6 +84,16 @@ says where it is running. A test that another page started, or a tab that was
 closed, can be followed from any tab with **Follow it here**, or stopped.
 A test lasts as long as Getman does: when Getman stops, so does the test.
 
+### Profiles
+
+The settings of a test can be kept in a file of the workspace,
+`load-profiles/checkout.yaml`, to commit and run again by anyone, in the UI
+or from CI: `getman load --profile checkout`. In the Load test view,
+**Profiles** lists them, **Save these settings as a profile** writes the
+settings of the tab to a new file, and choosing one opens a tab for its
+requests with its settings. The keys are in
+[the workspace format](workspace-format.md#load-profiles).
+
 ### Stages
 
 To see where a service gives way, change the users as the test goes.

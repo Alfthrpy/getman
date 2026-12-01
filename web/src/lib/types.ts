@@ -1020,3 +1020,26 @@ export interface StoredLoad {
   label?: string;
   baseline?: boolean;
 }
+
+/** The settings of a load test as kept in a file of the workspace. */
+export interface LoadProfile {
+  name?: string;
+  targets?: string[];
+  environment?: string;
+  vus?: number;
+  duration?: string;
+  iterations?: number;
+  ramp_up?: string;
+  rate?: number;
+  stages?: string[];
+  cookies?: boolean;
+  thresholds?: string[];
+  abort_on?: string[];
+  abort_for?: string;
+  fail_fast?: boolean;
+}
+
+export interface LoadProfileSummary {
+  id: string;
+  name: string;
+}
